@@ -1093,16 +1093,31 @@ function writeSubagentFromJsonl(dbModule, sessionId, mainAgentId, subData, optio
   // Per-tool-call events under the subagent's own agent_id so the UI can attribute
   // them to the subagent. Idempotent by (agent_id, event_type, tool_use_id).
   if (Array.isArray(subData.toolEvents) && subData.toolEvents.length > 0) {
-    const eventExists = db.prepare(
-      "SELECT 1 FROM events WHERE agent_id = ? AND event_type = ? AND data LIKE ? LIMIT 1"
+    // Read the agent's recorded tool calls once. Probing each call with
+    // `data LIKE '%"tool_use_id":…%'` re-read every earlier event of the agent,
+    // so an import cost grew with the square of the subagent's tool calls
+    // (minutes for a subagent with a few thousand). Hook events and this
+    // importer both keep tool_use_id at the top level of data. json_valid
+    // skips legacy non-JSON rows, on which json_extract throws.
+    const recorded = new Set(
+      db
+        .prepare(
+          `SELECT event_type || ':' || json_extract(data, '$.tool_use_id') AS tool_event
+             FROM events
+            WHERE agent_id = ? AND event_type IN ('PreToolUse', 'PostToolUse')
+              AND json_valid(data) = 1`
+        )
+        .all(targetAgentId)
+        .map((row) => row.tool_event)
     );
     for (const tev of subData.toolEvents) {
       if (!tev.tool_use_id) continue;
-      const useIdMarker = `%"tool_use_id":${JSON.stringify(tev.tool_use_id)}%`;
+      const preKey = `PreToolUse:${tev.tool_use_id}`;
+      const postKey = `PostToolUse:${tev.tool_use_id}`;
       const ts = tev.pre_timestamp || subData.startedAt;
       const truncatedInput = truncateForEvent(tev.tool_input);
 
-      if (!eventExists.get(targetAgentId, "PreToolUse", useIdMarker)) {
+      if (!recorded.has(preKey)) {
         insertEvent.run(
           sessionId,
           targetAgentId,
@@ -1118,10 +1133,11 @@ function writeSubagentFromJsonl(dbModule, sessionId, mainAgentId, subData, optio
           }),
           ts
         );
+        recorded.add(preKey);
         created++;
       }
 
-      if (tev.post_timestamp && !eventExists.get(targetAgentId, "PostToolUse", useIdMarker)) {
+      if (tev.post_timestamp && !recorded.has(postKey)) {
         insertEvent.run(
           sessionId,
           targetAgentId,
@@ -1139,6 +1155,7 @@ function writeSubagentFromJsonl(dbModule, sessionId, mainAgentId, subData, optio
           }),
           tev.post_timestamp
         );
+        recorded.add(postKey);
         created++;
       }
     }

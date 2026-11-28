@@ -143,6 +143,64 @@ function writeMetaJson(filePath, agentType) {
   fs.writeFileSync(filePath, JSON.stringify({ agentType }));
 }
 
+/** Subagent JSONL with `count` Bash calls, each paired with its tool_result. */
+function buildToolCallLines(agentType, count) {
+  const start = Date.parse("2026-04-29T10:00:00.000Z");
+  const at = (seconds) => new Date(start + seconds * 1000).toISOString();
+  const lines = [
+    {
+      type: "user",
+      timestamp: at(0),
+      agentType,
+      message: { content: [{ type: "text", text: "go" }] },
+    },
+  ];
+  for (let i = 0; i < count; i++) {
+    const id = `toolu_bulk_${String(i).padStart(5, "0")}`;
+    lines.push(
+      {
+        type: "assistant",
+        timestamp: at(2 * i + 1),
+        message: {
+          model: "claude-opus-4-7",
+          content: [{ type: "tool_use", id, name: "Bash", input: { command: `echo ${i}` } }],
+        },
+      },
+      {
+        type: "user",
+        timestamp: at(2 * i + 2),
+        message: { content: [{ type: "tool_result", tool_use_id: id, content: String(i) }] },
+      }
+    );
+  }
+  return lines;
+}
+
+/** Count executions of statements that read the events table while `fn` runs. */
+function countEventReads(fn) {
+  const prepare = db.prepare;
+  let reads = 0;
+  db.prepare = function (sql) {
+    const stmt = prepare.call(this, sql);
+    if (/\bFROM\s+events\b/i.test(sql)) {
+      for (const method of ["get", "all", "iterate"]) {
+        const original = stmt[method];
+        stmt[method] = function (...args) {
+          reads++;
+          return original.apply(this, args);
+        };
+      }
+    }
+    return stmt;
+  };
+  try {
+    const result = fn();
+    return { reads, result };
+  } finally {
+    db.prepare = prepare;
+  }
+}
+
 /**
  * Minimal subagent JSONL on a specific model carrying one usage record, so
  * parseSubagentFile yields a single token bucket keyed by that model.
@@ -341,6 +399,72 @@ describe("importSubagentFromJsonl — event attribution", () => {
       const after = db.prepare("SELECT COUNT(*) AS c FROM events WHERE agent_id = ?").get(subId).c;
 
       assert.equal(after, before, "idempotent re-import — no new rows");
+    } finally {
+      fs.unlinkSync(tmpFile);
+      try {
+        fs.unlinkSync(tmpFile.replace(/\.jsonl$/, ".meta.json"));
+      } catch {
+        /* ignore */
+      }
+    }
+  });
+
+  it("reads recorded tool events once per subagent, not once per tool call", async () => {
+    // A per-call existence probe scans the agent's earlier events each time, so
+    // a subagent with a few thousand tool calls blocked the event loop for minutes.
+    const calls = 200;
+    const tmpFile = path.join(os.tmpdir(), `agent-bulk-${Date.now()}-${process.pid}.jsonl`);
+    writeSubagentJsonl(tmpFile, buildToolCallLines("bulk", calls));
+    writeMetaJson(tmpFile.replace(/\.jsonl$/, ".meta.json"), "bulk");
+
+    try {
+      const data = await importHistory.parseSubagentFile(tmpFile);
+      const { reads } = countEventReads(() =>
+        importHistory.importSubagentFromJsonl(dbModule, sessionId, mainAgentId, data)
+      );
+      const subId = `${sessionId}-jsonl-${data.agentId}`;
+      const toolEvents = db
+        .prepare(
+          "SELECT COUNT(*) AS c FROM events WHERE agent_id = ? AND event_type IN ('PreToolUse', 'PostToolUse')"
+        )
+        .get(subId).c;
+      assert.equal(toolEvents, 2 * calls, "every call gets one PreToolUse and one PostToolUse");
+      assert.ok(
+        reads < 10,
+        `expected a constant number of events reads, got ${reads} for ${calls} calls`
+      );
+    } finally {
+      fs.unlinkSync(tmpFile);
+      try {
+        fs.unlinkSync(tmpFile.replace(/\.jsonl$/, ".meta.json"));
+      } catch {
+        /* ignore */
+      }
+    }
+  });
+
+  it("re-importing a grown transcript adds only the new tool calls", async () => {
+    const tmpFile = path.join(os.tmpdir(), `agent-grow-${Date.now()}-${process.pid}.jsonl`);
+    writeMetaJson(tmpFile.replace(/\.jsonl$/, ".meta.json"), "grower");
+    const countFor = (subId) =>
+      db
+        .prepare(
+          "SELECT event_type, COUNT(*) AS c FROM events WHERE agent_id = ? AND event_type IN ('PreToolUse', 'PostToolUse') GROUP BY event_type ORDER BY event_type"
+        )
+        .all(subId)
+        .map((row) => `${row.event_type}:${row.c}`);
+
+    try {
+      writeSubagentJsonl(tmpFile, buildToolCallLines("grower", 2));
+      const first = await importHistory.parseSubagentFile(tmpFile);
+      importHistory.importSubagentFromJsonl(dbModule, sessionId, mainAgentId, first);
+      const subId = `${sessionId}-jsonl-${first.agentId}`;
+      assert.deepEqual(countFor(subId), ["PostToolUse:2", "PreToolUse:2"]);
+
+      writeSubagentJsonl(tmpFile, buildToolCallLines("grower", 3));
+      const grown = await importHistory.parseSubagentFile(tmpFile);
+      importHistory.importSubagentFromJsonl(dbModule, sessionId, mainAgentId, grown);
+      assert.deepEqual(countFor(subId), ["PostToolUse:3", "PreToolUse:3"]);
     } finally {
       fs.unlinkSync(tmpFile);
       try {
@@ -739,9 +863,9 @@ describe("scanAndImportSubagents — nested subagent hierarchy", () => {
 
 describe("events dedup index", () => {
   it("has a (agent_id, event_type) index so per-tool-event dedup is not a full scan", () => {
-    // importSubagentFromJsonl dedups every tool event with
-    // "WHERE agent_id = ? AND event_type = ? AND data LIKE '%tool_use_id%'".
-    // Without this index each dedup full-scans the events table; on a large DB a
+    // importSubagentFromJsonl reads each subagent's recorded tool events with
+    // "WHERE agent_id = ? AND event_type IN ('PreToolUse', 'PostToolUse')".
+    // Without this index each read full-scans the events table; on a large DB a
     // single re-import (e.g. the startup sweep touching a subagent-heavy session)
     // takes tens of seconds and blocks the event loop. Guard it from regressing.
     const row = db
