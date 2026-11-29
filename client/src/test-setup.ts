@@ -174,19 +174,32 @@ function memoryStorage(): Storage {
   };
 }
 
+/**
+ * Reads a store from vitest's jsdom instance (`globalThis.jsdom`), bypassing Node 26's
+ * process-level getter.
+ *
+ * @param name - Which store to read.
+ * @returns jsdom's real `Storage`, or undefined when jsdom is not available.
+ */
+function jsdomStorage(name: "localStorage" | "sessionStorage"): Storage | undefined {
+  return (globalThis as { jsdom?: { window: Window } }).jsdom?.window[name];
+}
+
 // Node 26 exposes a process-level localStorage getter that returns undefined
 // without --localstorage-file. Define deterministic jsdom-backed stores so the
 // suite behaves the same on supported Node LTS and newer developer runtimes.
+// Prefer jsdom's own `window` stores: they inherit `Storage.prototype`, so
+// `vi.spyOn(Storage.prototype, "setItem")` reaches them like it does on Node 22.
 if (!globalThis.localStorage) {
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: memoryStorage(),
+    value: jsdomStorage("localStorage") ?? memoryStorage(),
   });
 }
 if (!globalThis.sessionStorage) {
   Object.defineProperty(globalThis, "sessionStorage", {
     configurable: true,
-    value: memoryStorage(),
+    value: jsdomStorage("sessionStorage") ?? memoryStorage(),
   });
 }
 
