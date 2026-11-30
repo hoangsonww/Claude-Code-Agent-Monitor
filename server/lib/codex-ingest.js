@@ -1075,7 +1075,8 @@ function ingestCodexToolEvents(transcriptPath, options = {}) {
   // Touch updated_at when new tool events are found in a live (active) session
   // so the working-idle watchdog does not misfire. Historical backfills skip
   // this: their timestamps must reflect actual activity, not import time.
-  if (events.length > 0 && session.status === "active") {
+  if (events.length > 0 && session.status === "active" &&
+      (!options.liveTranscripts || options.liveTranscripts.has(path.resolve(transcriptPath)))) {
     stmts.touchSession.run(session.id);
   }
   return {
@@ -1724,6 +1725,13 @@ function reconcileCodexSessionLiveness({
         const mtimeMs = fs.statSync(session.transcript_path).mtimeMs;
         if (Date.now() - mtimeMs < workingIdleMs) {
           didChange = setCodexWorking(session.id);
+          // Preserve the real activity clock — setCodexWorking sets
+          // updated_at to now, but idle detection must measure from
+          // the last rollout write, not the recovery time.
+          if (didChange) {
+            const rolloutTime = new Date(mtimeMs).toISOString();
+            stmts.restoreSessionUpdatedAt.run(rolloutTime, session.id, rolloutTime);
+          }
         }
       } catch {
         // stat failure — leave the current state alone.
