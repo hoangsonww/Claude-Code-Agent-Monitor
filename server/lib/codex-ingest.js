@@ -1075,8 +1075,13 @@ function ingestCodexToolEvents(transcriptPath, options = {}) {
   // Touch updated_at when new tool events are found in a live (active) session
   // so the working-idle watchdog does not misfire. Historical backfills skip
   // this: their timestamps must reflect actual activity, not import time.
-  if (events.length > 0 && session.status === "active" &&
-      (!options.liveTranscripts || options.liveTranscripts.has(path.resolve(transcriptPath)))) {
+  if (
+    events.length > 0 &&
+    session.status === "active" &&
+    (!("liveTranscripts" in options) ||
+      (options.liveTranscripts instanceof Set &&
+        options.liveTranscripts.has(path.resolve(transcriptPath))))
+  ) {
     stmts.touchSession.run(session.id);
   }
   return {
