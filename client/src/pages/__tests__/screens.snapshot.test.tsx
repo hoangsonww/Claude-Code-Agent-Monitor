@@ -74,6 +74,8 @@
  *   focused test selection.
  * - `LocationProbe` (function) — top-level declaration that helps orient code review and focused
  *   test selection.
+ * - `nativeToLocaleTimeString` (variable) — top-level declaration that helps orient code review and
+ *   focused test selection.
  * - `nodeProcess` (variable) — top-level declaration that helps orient code review and focused test
  *   selection.
  * - `ObserverStub` (class) — top-level declaration that helps orient code review and focused test
@@ -107,6 +109,8 @@
  *   behavior named by this suite; preserve the observable contract or update the test with
  *   rationale.
  * - `Analytics cost info icon explains API scope and missing rates` — executable behavior named by
+ *   this suite; preserve the observable contract or update the test with rationale.
+ * - `Analytics debounces WebSocket event bursts into one refresh` — executable behavior named by
  *   this suite; preserve the observable contract or update the test with rationale.
  * - `Claude Config` — executable behavior named by this suite; preserve the observable contract or
  *   update the test with rationale.
@@ -792,6 +796,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   eventBusTestState.subscribers.clear();
   vi.clearAllMocks();
 });
@@ -929,6 +934,7 @@ describe("screen snapshots", () => {
     );
   });
   it("Analytics applies a completed refresh while a newer request is still pending", async () => {
+    vi.useFakeTimers();
     const baselineAnalytics = await vi.mocked(api.analytics.get)();
     const baselineCost = await vi.mocked(api.pricing.totalCost)();
     let resolveOlderAnalytics!: (value: typeof baselineAnalytics) => void;
@@ -960,6 +966,7 @@ describe("screen snapshots", () => {
     });
     act(() => {
       eventBusTestState.subscribers.forEach((callback) => callback({ type: "new_event" }));
+      vi.advanceTimersByTime(500);
     });
     await act(async () => {
       resolveOlderAnalytics({
@@ -980,6 +987,39 @@ describe("screen snapshots", () => {
       await Promise.resolve();
     });
     expect(screen.getByText("8")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+  it("Analytics debounces WebSocket event bursts into one refresh", async () => {
+    vi.useFakeTimers();
+    render(
+      <MemoryRouter initialEntries={["/analytics"]}>
+        <Analytics />
+      </MemoryRouter>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    vi.mocked(api.analytics.get).mockClear();
+    vi.mocked(api.pricing.totalCost).mockClear();
+
+    act(() => {
+      eventBusTestState.subscribers.forEach((callback) => {
+        callback({ type: "new_event" });
+        callback({ type: "session_updated" });
+        callback({ type: "agent_created" });
+      });
+      vi.advanceTimersByTime(499);
+    });
+    expect(api.analytics.get).not.toHaveBeenCalled();
+    expect(api.pricing.totalCost).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await Promise.resolve();
+    });
+    expect(api.analytics.get).toHaveBeenCalledTimes(1);
+    expect(api.pricing.totalCost).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
   it("Workflows", async () => {
     await snapshot(<Workflows />, "/workflows");
