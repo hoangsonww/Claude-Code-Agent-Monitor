@@ -89,6 +89,8 @@
  *   selection.
  * - `Heatmap` (function) — top-level declaration that helps orient code review and focused test
  *   selection.
+ * - `REFRESH_DEBOUNCE_MS` (variable) — top-level declaration that helps orient code review and
+ *   focused test selection.
  * - `Sparkline` (function) — top-level declaration that helps orient code review and focused test
  *   selection.
  * - `StatPill` (function) — top-level declaration that helps orient code review and focused test
@@ -930,6 +932,7 @@ function AnalyticsChartsSkeleton() {
 
 /** Tab keys in render order — also the order `1`…`4` and `[`/`]` address them. */
 const ANALYTICS_TABS = ["cost", "tokens", "productivity", "workflow"] as const;
+const REFRESH_DEBOUNCE_MS = 500;
 
 /** Label key per tab, kept beside the order so the two cannot drift. */
 const ANALYTICS_TAB_LABEL_KEYS: Record<(typeof ANALYTICS_TABS)[number], string> = {
@@ -1003,7 +1006,8 @@ export function Analytics() {
   }, [load]);
 
   useEffect(() => {
-    return eventBus.subscribe((msg) => {
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = eventBus.subscribe((msg) => {
       if (
         msg.type === "session_created" ||
         msg.type === "session_updated" ||
@@ -1011,9 +1015,14 @@ export function Analytics() {
         msg.type === "agent_created" ||
         isRemoteDataRefreshMessage(msg)
       ) {
-        load();
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(load, REFRESH_DEBOUNCE_MS);
       }
     });
+    return () => {
+      unsubscribe();
+      clearTimeout(refreshTimer);
+    };
   }, [load]);
 
   function handleExport() {
