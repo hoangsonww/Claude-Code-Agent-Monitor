@@ -21,11 +21,13 @@ const hooksRouter = require("../routes/hooks");
 const {
   findCodexTranscriptForSession,
   ingestCodexHook,
+  ingestCodexToolEvents,
   ingestCodexTranscript,
   reconcileCodexSessionLiveness,
   refreshCodexSessionTitles,
   syncCodexStateSessions,
 } = require("../lib/codex-ingest");
+const { importCodexFromDirectory } = require("../lib/codex-import");
 
 it("tool/token appends avoid full prompt history while later prompts still deduplicate and refresh cards", (t) => {
   const id = "019faabb-1234-7123-8123-123456789abc";
@@ -1217,6 +1219,180 @@ describe("Codex rollout ingestor", () => {
       const after = stmts.getSession.get(sessionId);
       assert.equal(after.status, "active", "a rollout-backed session is never hook-reaped");
       assert.notEqual(stmts.getAgent.get(`codex:${sessionId}`).status, "completed");
+    });
+  });
+
+  describe("liveness detection guards", () => {
+    const livenessId = "019faacc-dead-7aaa-8aaa-aaaaaaaaaaaa";
+    const livenessRollout = path.join(
+      process.env.DASHBOARD_CODEX_HOME,
+      "sessions",
+      `rollout-${livenessId}.jsonl`
+    );
+    const livenessAgentId = `codex:${livenessId}`;
+    const mkRecord = (type, payload) => ({
+      timestamp: "2026-08-01T12:00:00.000Z",
+      type,
+      payload,
+    });
+    const cleanup = () => {
+      db.prepare("DELETE FROM sessions WHERE id=?").run(livenessId);
+      db.prepare("DELETE FROM agents WHERE id=?").run(livenessAgentId);
+      db.prepare("DELETE FROM events WHERE session_id=?").run(livenessId);
+      db.prepare("DELETE FROM codex_ingest_state WHERE transcript_path=?").run(livenessRollout);
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      try {
+        fs.rmSync(livenessRollout, { force: true });
+      } catch {}
+    };
+    const seedSession = () => {
+      fs.mkdirSync(path.dirname(livenessRollout), { recursive: true });
+      fs.writeFileSync(
+        livenessRollout,
+        [
+          JSON.stringify(mkRecord("session_meta", { id: livenessId, cwd: TMP })),
+          JSON.stringify(mkRecord("turn_context", { model: "gpt-6.2-sol" })),
+          JSON.stringify(mkRecord("event_msg", { type: "task_started" })),
+          JSON.stringify(
+            mkRecord("response_item", {
+              type: "function_call",
+              name: "exec_command",
+              call_id: "tool-1",
+              arguments: "{}",
+            })
+          ),
+        ].join("\n") + "\n"
+      );
+      ingestCodexTranscript(livenessRollout);
+    };
+
+    it("ingestCodexToolEvents preserves timestamp with absent liveTranscripts census", (t) => {
+      t.after(cleanup);
+      seedSession();
+      const before = stmts.getSession.get(livenessId);
+      const staleTime = new Date(Date.now() - 300_000).toISOString();
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleTime, livenessId);
+      // Reset tool cursor so it re-reads the response_item
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      // absent liveTranscripts (no options) — default is no-touch
+      ingestCodexToolEvents(livenessRollout);
+      const after = stmts.getSession.get(livenessId);
+      assert.equal(after.updated_at, staleTime, "absent census must preserve historical timestamp");
+    });
+
+    it("ingestCodexToolEvents skips touchSession with empty Set liveTranscripts", (t) => {
+      t.after(cleanup);
+      seedSession();
+      const staleTime = new Date(Date.now() - 300_000).toISOString();
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleTime, livenessId);
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      // empty Set — session NOT confirmed live, should NOT touch
+      ingestCodexToolEvents(livenessRollout, { liveTranscripts: new Set() });
+      const after = stmts.getSession.get(livenessId);
+      assert.equal(after.updated_at, staleTime, "empty census must preserve historical timestamp");
+    });
+
+    it("ingestCodexToolEvents skips touchSession with null liveTranscripts", (t) => {
+      t.after(cleanup);
+      seedSession();
+      const staleTime = new Date(Date.now() - 300_000).toISOString();
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleTime, livenessId);
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      ingestCodexToolEvents(livenessRollout, { liveTranscripts: null });
+      const after = stmts.getSession.get(livenessId);
+      assert.equal(after.updated_at, staleTime, "null census must preserve historical timestamp");
+    });
+
+    it("ingestCodexToolEvents touches session when confirmed live", (t) => {
+      t.after(cleanup);
+      seedSession();
+      const staleTime = new Date(Date.now() - 300_000).toISOString();
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleTime, livenessId);
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      const liveSet = new Set([path.resolve(livenessRollout)]);
+      ingestCodexToolEvents(livenessRollout, { liveTranscripts: liveSet });
+      const after = stmts.getSession.get(livenessId);
+      assert.notEqual(
+        after.updated_at,
+        staleTime,
+        "confirmed-live transcript should touch session"
+      );
+    });
+
+    it("recovery from interrupted preserves rollout mtime as idle clock", (t) => {
+      t.after(cleanup);
+      seedSession();
+      // Mark as interrupted
+      const agent = stmts.getAgent.get(livenessAgentId);
+      stmts.updateAgent.run(null, "working", null, null, null, null, livenessAgentId);
+      const longAgo = new Date(Date.now() - 200_000);
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(
+        longAgo.toISOString(),
+        livenessId
+      );
+      fs.utimesSync(livenessRollout, longAgo, longAgo);
+      reconcileCodexSessionLiveness({ workingIdleMs: 1 });
+      assert.equal(
+        stmts.getSession.get(livenessId).awaiting_reason,
+        "interrupted",
+        "should be interrupted after idle"
+      );
+      // Now touch the rollout to simulate active writing
+      const recentTime = new Date(Date.now() - 5_000);
+      fs.utimesSync(livenessRollout, recentTime, recentTime);
+      reconcileCodexSessionLiveness({ workingIdleMs: 90_000 });
+      const recovered = stmts.getSession.get(livenessId);
+      assert.equal(recovered.awaiting_reason, null, "should be recovered from interrupted");
+      assert.equal(
+        stmts.getAgent.get(livenessAgentId).status,
+        "working",
+        "agent should be working"
+      );
+      // Critical: updated_at should reflect rollout mtime, not recovery time
+      const updatedMs = Date.parse(recovered.updated_at);
+      const diff = Math.abs(updatedMs - recentTime.getTime());
+      assert.ok(diff < 2_000, `updated_at should be near rollout mtime, got ${diff}ms drift`);
+      // After recovery with no further writes, should become interrupted
+      // when idle window expires relative to the rollout mtime
+      reconcileCodexSessionLiveness({ workingIdleMs: 1 });
+      assert.equal(
+        stmts.getSession.get(livenessId).awaiting_reason,
+        "interrupted",
+        "should re-interrupt when rollout goes silent"
+      );
+    });
+
+    it("importCodexFromDirectory preserves updated_at with primary cursor at EOF", async (t) => {
+      t.after(cleanup);
+      seedSession();
+      // Advance primary cursor to EOF so it has nothing new to process
+      ingestCodexTranscript(livenessRollout);
+      // Set old updated_at and remove secondary tool cursor to force backfill
+      const staleTime = new Date(Date.now() - 300_000).toISOString();
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleTime, livenessId);
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      // Run the importer (retainLivePath keeps the original path)
+      await importCodexFromDirectory(path.dirname(livenessRollout), {
+        retainLivePath: true,
+      });
+      const after = stmts.getSession.get(livenessId);
+      assert.equal(
+        after.updated_at,
+        staleTime,
+        "importer must not refresh updated_at during historical backfill"
+      );
     });
   });
 });
