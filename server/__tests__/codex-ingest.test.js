@@ -27,6 +27,7 @@ const {
   refreshCodexSessionTitles,
   syncCodexStateSessions,
 } = require("../lib/codex-ingest");
+const { importCodexFromDirectory } = require("../lib/codex-import");
 
 it("tool/token appends avoid full prompt history while later prompts still deduplicate and refresh cards", (t) => {
   const id = "019faabb-1234-7123-8123-123456789abc";
@@ -1267,7 +1268,7 @@ describe("Codex rollout ingestor", () => {
       ingestCodexTranscript(livenessRollout);
     };
 
-    it("ingestCodexToolEvents skips touchSession with absent liveTranscripts census", (t) => {
+    it("ingestCodexToolEvents preserves timestamp with absent liveTranscripts census", (t) => {
       t.after(cleanup);
       seedSession();
       const before = stmts.getSession.get(livenessId);
@@ -1277,10 +1278,10 @@ describe("Codex rollout ingestor", () => {
       db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
         livenessRollout
       );
-      // absent liveTranscripts (no options) — should still touchSession
+      // absent liveTranscripts (no options) — default is no-touch
       ingestCodexToolEvents(livenessRollout);
       const after = stmts.getSession.get(livenessId);
-      assert.notEqual(after.updated_at, staleTime, "absent census should touch active session");
+      assert.equal(after.updated_at, staleTime, "absent census must preserve historical timestamp");
     });
 
     it("ingestCodexToolEvents skips touchSession with empty Set liveTranscripts", (t) => {
@@ -1368,6 +1369,29 @@ describe("Codex rollout ingestor", () => {
         stmts.getSession.get(livenessId).awaiting_reason,
         "interrupted",
         "should re-interrupt when rollout goes silent"
+      );
+    });
+
+    it("importCodexFromDirectory preserves updated_at with primary cursor at EOF", async (t) => {
+      t.after(cleanup);
+      seedSession();
+      // Advance primary cursor to EOF so it has nothing new to process
+      ingestCodexTranscript(livenessRollout);
+      // Set old updated_at and remove secondary tool cursor to force backfill
+      const staleTime = new Date(Date.now() - 300_000).toISOString();
+      db.prepare("UPDATE sessions SET updated_at = ? WHERE id = ?").run(staleTime, livenessId);
+      db.prepare("DELETE FROM codex_tool_ingest_state WHERE transcript_path=?").run(
+        livenessRollout
+      );
+      // Run the importer (retainLivePath keeps the original path)
+      await importCodexFromDirectory(path.dirname(livenessRollout), {
+        retainLivePath: true,
+      });
+      const after = stmts.getSession.get(livenessId);
+      assert.equal(
+        after.updated_at,
+        staleTime,
+        "importer must not refresh updated_at during historical backfill"
       );
     });
   });

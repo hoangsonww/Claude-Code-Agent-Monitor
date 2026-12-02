@@ -1078,9 +1078,8 @@ function ingestCodexToolEvents(transcriptPath, options = {}) {
   if (
     events.length > 0 &&
     session.status === "active" &&
-    (!("liveTranscripts" in options) ||
-      (options.liveTranscripts instanceof Set &&
-        options.liveTranscripts.has(path.resolve(transcriptPath))))
+    options.liveTranscripts instanceof Set &&
+    options.liveTranscripts.has(path.resolve(transcriptPath))
   ) {
     stmts.touchSession.run(session.id);
   }
