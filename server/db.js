@@ -471,12 +471,12 @@ db.exec(`
   ON events(session_id, event_type, json_extract(data, '$.uuid'))
   WHERE json_valid(data) = 1
     AND event_type IN ('RemoteToolEvent', 'RemoteTurn');
-  -- Subagent JSONL import dedups each tool event with
-  -- "WHERE agent_id = ? AND event_type = ? AND data LIKE '%tool_use_id%'".
-  -- Without an agent_id index that is a full events-table scan per tool event;
+  -- Subagent JSONL import reads each subagent's recorded tool events once with
+  -- "WHERE agent_id = ? AND event_type IN ('PreToolUse', 'PostToolUse')".
+  -- Without an agent_id index that is a full events-table scan per subagent;
   -- on a large DB a single re-import (e.g. the startup sync sweep re-touching a
   -- session with many subagents) becomes tens of seconds and blocks the event
-  -- loop. This composite narrows each dedup to the agent's events of that type.
+  -- loop. This composite narrows the read to the agent's own tool events.
   CREATE INDEX IF NOT EXISTS idx_events_agent_type ON events(agent_id, event_type);
   -- The agent and session lists compute "last activity" with a correlated
   -- MAX(created_at) per row; without these the subquery walks every event of
