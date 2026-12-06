@@ -11,6 +11,8 @@ const http = require("http");
 const os = require("os");
 const path = require("path");
 
+const testData = fs.mkdtempSync(path.join(os.tmpdir(), "ccam-base-static-"));
+process.env.DASHBOARD_DATA_DIR = testData;
 const { configureProductionClient } = require("../index");
 const clientDist = fs.mkdtempSync(path.join(os.tmpdir(), "ccam-client-"));
 fs.writeFileSync(
@@ -28,6 +30,8 @@ let listening = false;
 after(async () => {
   if (listening) await new Promise((resolve) => server.close(resolve));
   fs.rmSync(clientDist, { recursive: true, force: true });
+  require("../db").db.close();
+  fs.rmSync(testData, { recursive: true, force: true });
 });
 
 describe("production client under a dashboard base URL", () => {

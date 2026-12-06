@@ -3,7 +3,9 @@ kind: Pod
 metadata:
   name: "{{ include "agent-monitor.fullname" . }}-test-connection"
   labels:
-    {{- include "agent-monitor.labels" . | nindent 4 }}
+    {{- $labels := include "agent-monitor.labels" . | fromYaml }}
+    {{- $_ := set $labels "app.kubernetes.io/name" (printf "%s-test" (include "agent-monitor.name" . | trunc 58 | trimSuffix "-")) }}
+    {{- toYaml $labels | nindent 4 }}
   annotations:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
@@ -23,6 +25,7 @@ spec:
         - '--timeout=10'
         - '--tries=3'
         - '-qO-'
+        - '--header=Host: localhost'
         - {{ printf "http://%s:%v%s/api/health" (include "agent-monitor.fullname" .) .Values.service.port (include "agent-monitor.baseUrl" .) | quote }}
       securityContext:
         runAsNonRoot: true

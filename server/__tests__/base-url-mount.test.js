@@ -6,7 +6,12 @@
 const { after, describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
+const testData = fs.mkdtempSync(path.join(os.tmpdir(), "ccam-base-mount-"));
+process.env.DASHBOARD_DATA_DIR = testData;
 const previousBaseUrl = process.env.DASHBOARD_BASE_URL;
 process.env.DASHBOARD_BASE_URL = "/dashboard";
 const { createApp } = require("../index");
@@ -17,6 +22,8 @@ after(async () => {
   if (listening) await new Promise((resolve) => server.close(resolve));
   if (previousBaseUrl === undefined) delete process.env.DASHBOARD_BASE_URL;
   else process.env.DASHBOARD_BASE_URL = previousBaseUrl;
+  require("../db").db.close();
+  fs.rmSync(testData, { recursive: true, force: true });
 });
 
 describe("Express dashboard base URL", () => {

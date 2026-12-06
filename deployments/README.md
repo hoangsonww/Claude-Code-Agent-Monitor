@@ -46,6 +46,14 @@ npm run docker:full:up
 The full stack starts dashboard, authenticated MCP, rootless Nginx, Prometheus,
 and Grafana. Every host port binds loopback by default.
 
+For Compose subpath hosting, set `DASHBOARD_BASE_URL=/dashboard` in the host
+`.env` (or in the mounted `/app/config/.env`). The container health check loads
+the same dotenv file as the server. When enabling MCP, also set
+`MCP_DASHBOARD_BASE_URL=http://agent-monitor:4820/dashboard` in the host `.env`.
+For the complete stack, change `metrics_path` in
+`monitoring/prometheus/prometheus-docker.yml` to `/dashboard/api/metrics`.
+The edge proxy must preserve the prefix.
+
 ## Kubernetes
 
 Create `agent-monitor-secrets` with `dashboard-token`, `hook-token`, and
@@ -71,7 +79,9 @@ For example, a `/dashboard` deployment needs these matching overlay patches:
 The proxy must forward the prefix without stripping it. Include the external
 hostname in `DASHBOARD_ALLOWED_HOSTS`. The deployment script reads the effective
 prefix from the running dashboard container for its post-deployment check; the
-operator must have permission to execute commands in that container.
+operator must have permission to execute commands in that container. The Helm
+connection test sends `Host: localhost` and uses separate test labels so it does
+not inherit the dashboard pod's restricted egress policy.
 
 ```bash
 REGISTRY="ghcr.io/$(gh repo view --json owner -q .owner.login)"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# health-check.sh – Comprehensive health check for Claude Code Agent Monitor
+# health-check.sh – Portable HTTP and WebSocket health checks for Claude Code Agent Monitor
 #
 # Usage:
 #   ./health-check.sh --url http://localhost:4820
@@ -125,7 +125,7 @@ check_http_health() {
     local auth_args=()
     [[ -n "$TOKEN" ]] && auth_args=(-H "Authorization: Bearer ${TOKEN}")
     http_response=$(curl -sf \
-      "${auth_args[@]}" \
+      ${auth_args[@]+"${auth_args[@]}"} \
       --max-time "${TIMEOUT}" \
       --write-out "\n%{http_code}\n%{time_total}" \
       "${url}" 2>/dev/null) || true
@@ -134,7 +134,7 @@ check_http_health() {
     end_ns=$(date +%s%N 2>/dev/null || echo "0")
 
     if [[ -n "$http_response" ]]; then
-      response_body=$(echo "$http_response" | head -n -2)
+      response_body=$(printf '%s\n' "$http_response" | sed '$d' | sed '$d')
       status_code=$(echo "$http_response" | tail -2 | head -1)
       local time_total
       time_total=$(echo "$http_response" | tail -1)
