@@ -246,6 +246,10 @@ All dashboard fetches reject HTTP redirects. Binary transcript-image responses a
 
 Direct loopback URLs (`127.0.0.1`, `localhost`, or `::1`) and the private Compose service `agent-monitor` may use a bearer token over HTTP. A tokenized container-host alias such as `host.docker.internal`, `gateway.docker.internal`, or `host.containers.internal` must use HTTPS. Startup fails instead of sending the token over an unsafe route.
 
+When the dashboard sets `DASHBOARD_BASE_URL=/dashboard`, set
+`MCP_DASHBOARD_BASE_URL=http://127.0.0.1:4820/dashboard` for a local MCP process.
+The MCP client preserves that prefix when calling `/api/*` endpoints.
+
 ## Host Configuration
 
 Claude and Codex plugins use the stable launcher:

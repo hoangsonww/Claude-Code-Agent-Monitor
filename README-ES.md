@@ -652,6 +652,8 @@ flowchart LR
 | `CCAM_DASHBOARD_URL` | localhost discovery | Destino remoto de hooks. Las URL que no usan loopback requieren HTTPS y un token de hooks. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | unset | Credencial del cliente de hooks enviada como `x-ccam-hook-token`. |
 
+Para probar una subruta en local, añade `DASHBOARD_BASE_URL=/dashboard` al archivo `.env` de la raíz del repositorio, ejecuta `npm run dev` y abre `http://localhost:5173/dashboard/`. Para servir la UI compilada en local, añade también `NODE_ENV=production` a `.env`, ejecuta `npm run build` seguido de `npm start` y abre `http://localhost:4820/dashboard/`. Si los servidores muestran otros puertos, usa esos valores. Todo proxy inverso debe reenviar el prefijo sin modificarlo.
+
 > [!IMPORTANT]
 > El servidor solo escucha en loopback de forma predeterminada. El acceso desde LAN requiere `DASHBOARD_HOST`, `DASHBOARD_TOKEN` y valores coincidentes de `DASHBOARD_ALLOWED_HOSTS`. Consulta [`.env.example`](./.env.example) y [la política de seguridad](./.github/SECURITY.md).
 

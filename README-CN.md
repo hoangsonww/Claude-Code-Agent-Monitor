@@ -655,6 +655,8 @@ flowchart LR
 | `CCAM_DASHBOARD_URL` | localhost 发现 | 远程 Hook 目标。非 loopback URL 需要 HTTPS 和 Hook Token。 |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | 未设置 | Hook 客户端作为 `x-ccam-hook-token` 发送的凭据。 |
 
+要在本地试用子路径，请在仓库根目录的 `.env` 中添加 `DASHBOARD_BASE_URL=/dashboard`，运行 `npm run dev`，然后打开 `http://localhost:5173/dashboard/`。要在本地提供构建后的 UI，请再向 `.env` 添加 `NODE_ENV=production`，依次运行 `npm run build` 和 `npm start`，然后打开 `http://localhost:4820/dashboard/`。如果服务器输出的端口不同，请使用实际端口。任何反向代理都必须原样转发路径前缀。
+
 > [!IMPORTANT]
 > 服务器默认仅绑定 loopback。LAN 访问需要 `DASHBOARD_HOST`、`DASHBOARD_TOKEN` 和匹配的 `DASHBOARD_ALLOWED_HOSTS` 值。参见 [`.env.example`](./.env.example) 和[安全策略](./.github/SECURITY.md)。
 

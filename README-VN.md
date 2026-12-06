@@ -653,6 +653,8 @@ flowchart LR
 | `CCAM_DASHBOARD_URL` | phát hiện localhost | Đích hook từ xa. URL không phải loopback bắt buộc dùng HTTPS và hook token. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | chưa đặt | Thông tin xác thực client hook gửi dưới dạng `x-ccam-hook-token`. |
 
+Để thử đường dẫn con trên máy cục bộ, thêm `DASHBOARD_BASE_URL=/dashboard` vào `.env` ở thư mục gốc kho mã, chạy `npm run dev`, rồi mở `http://localhost:5173/dashboard/`. Để phục vụ UI đã build trên máy cục bộ, thêm `NODE_ENV=production` vào `.env`, lần lượt chạy `npm run build` và `npm start`, rồi mở `http://localhost:4820/dashboard/`. Nếu máy chủ hiển thị cổng khác, hãy dùng cổng đó. Mọi reverse proxy phải chuyển tiếp nguyên vẹn tiền tố đường dẫn.
+
 > [!IMPORTANT]
 > Máy chủ mặc định chỉ chạy trên loopback. Truy cập LAN cần `DASHBOARD_HOST`, `DASHBOARD_TOKEN` và giá trị `DASHBOARD_ALLOWED_HOSTS` tương ứng. Xem [`.env.example`](./.env.example) và [chính sách bảo mật](./.github/SECURITY.md).
 

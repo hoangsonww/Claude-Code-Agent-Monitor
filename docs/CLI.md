@@ -91,10 +91,17 @@ If linking needed elevated permissions in your environment, setup still succeeds
 
 | Priority | Source | Notes |
 | -------- | ------ | ----- |
-| 1 | `--server <url>` / `CCAM_URL` | A full base URL (e.g. a dashboard behind a reverse proxy) |
+| 1 | `--server <url>` / `CCAM_URL` | A full base URL (include any path prefix, e.g. `http://127.0.0.1:4820/dashboard`) |
 | 2 | `CLAUDE_DASHBOARD_PORT` / `DASHBOARD_PORT` env vars | Explicit port override, same contract as the hook handler |
 | 3 | Local `.agent-dashboard.json` | Under `~/.claude` for the default home, or machine-local app data for a relocated home; stale entries are skipped via a PID liveness check |
 | 4 | `http://127.0.0.1:4820` | Default port fallback |
+
+For a dashboard configured with `DASHBOARD_BASE_URL=/dashboard`, include that prefix for both REST commands and WebSocket streaming:
+
+```bash
+ccam --server http://127.0.0.1:4820/dashboard health
+ccam --server http://127.0.0.1:4820/dashboard stream
+```
 
 `ccam where` prints the resolved target, repo root, and server-log path.
 

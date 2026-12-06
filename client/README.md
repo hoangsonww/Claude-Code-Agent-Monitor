@@ -1200,6 +1200,8 @@ npm run dev
 
 ### Environment Variables
 
+To try a local subpath, add `DASHBOARD_BASE_URL=/dashboard` to the repository-root `.env`, run `npm run dev`, and open `http://localhost:5173/dashboard/`. To serve the built UI locally, also add `NODE_ENV=production` to `.env`, run `npm run build` followed by `npm start`, and open `http://localhost:4820/dashboard/`. Use the ports printed by the servers if they differ. Any reverse proxy must forward the prefix unchanged.
+
 The client uses same-origin relative URLs. For reverse-proxy deployments below a path such as
 `/dashboard`, set `DASHBOARD_BASE_URL=/dashboard` in the repository-root `.env`, or in the
 environment of both the server and Vite. Express mounts its API,

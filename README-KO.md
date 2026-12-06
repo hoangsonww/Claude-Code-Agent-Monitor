@@ -655,6 +655,8 @@ flowchart LR
 | `CCAM_DASHBOARD_URL` | localhost 검색 | Remote Hook 목적지입니다. Non-loopback URL에는 HTTPS와 Hook token이 필요합니다. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | 미설정 | `x-ccam-hook-token`으로 전송되는 Hook-client credential입니다. |
 
+로컬에서 하위 경로를 시험하려면 저장소 루트의 `.env`에 `DASHBOARD_BASE_URL=/dashboard`를 추가하고 `npm run dev`를 실행한 다음 `http://localhost:5173/dashboard/`를 여세요. 빌드된 UI를 로컬에서 제공하려면 `.env`에 `NODE_ENV=production`도 추가하고 `npm run build`, `npm start` 순서로 실행한 다음 `http://localhost:4820/dashboard/`를 여세요. 서버가 다른 포트를 출력하면 해당 포트를 사용하세요. 모든 reverse proxy는 경로 접두사를 변경 없이 전달해야 합니다.
+
 > [!IMPORTANT]
 > 서버는 기본적으로 loopback에만 연결됩니다. LAN 접근에는 `DASHBOARD_HOST`, `DASHBOARD_TOKEN`, 일치하는 `DASHBOARD_ALLOWED_HOSTS` 값이 필요합니다. [`.env.example`](./.env.example)과 [보안 정책](./.github/SECURITY.md)을 참조하세요.
 

@@ -1653,6 +1653,8 @@ When `DASHBOARD_BASE_URL` is unset, use the root endpoint instead:
 
 ### Environment Variables
 
+To try a local subpath, add `DASHBOARD_BASE_URL=/dashboard` to the repository-root `.env`, run `npm run dev`, and open `http://localhost:5173/dashboard/`. To serve the built UI locally, also add `NODE_ENV=production` to `.env`, run `npm run build` followed by `npm start`, and open `http://localhost:4820/dashboard/`. Use the ports printed by the servers if they differ. Any reverse proxy must forward the prefix unchanged.
+
 ```bash
 # Server configuration
 DASHBOARD_PORT=4820                # Server port
