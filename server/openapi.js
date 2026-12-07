@@ -501,7 +501,7 @@ function createOpenApiSpec() {
             version: {
               type: "string",
               description: "Dashboard release version from package.json",
-              example: "2.5.0",
+              example: "2.5.1",
             },
             timestamp: { type: "string", format: "date-time" },
           },
