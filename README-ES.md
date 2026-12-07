@@ -617,6 +617,7 @@ flowchart LR
 | Variable de entorno | Valor predeterminado | Propósito |
 | --- | --- | --- |
 | `DASHBOARD_PORT` | `4820` | Puerto del servidor Express. |
+| `DASHBOARD_BASE_URL` | vacío | Prefijo opcional de ruta URL en tiempo de ejecución para despliegues detrás de un proxy inverso (por ejemplo, `/dashboard`). El servidor lo inyecta en el cliente, también en imágenes Docker y Helm ya compiladas. |
 | `CLAUDE_DASHBOARD_PORT` | sin definir (descubrimiento) | Anulación explícita del puerto del handler de hooks; se puede conservar al instalar con `--dashboard-port N`. |
 | `NODE_ENV` | `development` | Usa `production` para servir el cliente compilado. |
 | `DASHBOARD_UPDATE_CHECK` | enabled | Configura `0`, `false` u `off` para desactivar las comprobaciones programadas del upstream. |
@@ -650,6 +651,8 @@ flowchart LR
 | `DASHBOARD_ENV_PATH` | repo `.env` | Archivo dotenv escribible usado para guardar sobreescrituras de homes de proveedores. Los contenedores usan `/app/config/.env` de forma predeterminada. |
 | `CCAM_DASHBOARD_URL` | localhost discovery | Destino remoto de hooks. Las URL que no usan loopback requieren HTTPS y un token de hooks. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | unset | Credencial del cliente de hooks enviada como `x-ccam-hook-token`. |
+
+Para probar una subruta en local, añade `DASHBOARD_BASE_URL=/dashboard` al archivo `.env` de la raíz del repositorio, ejecuta `npm run dev` y abre `http://localhost:5173/dashboard/`. Para servir la UI compilada en local, añade también `NODE_ENV=production` a `.env`, ejecuta `npm run build` seguido de `npm start` y abre `http://localhost:4820/dashboard/`. Si los servidores muestran otros puertos, usa esos valores. Todo proxy inverso debe reenviar el prefijo sin modificarlo.
 
 > [!IMPORTANT]
 > El servidor solo escucha en loopback de forma predeterminada. El acceso desde LAN requiere `DASHBOARD_HOST`, `DASHBOARD_TOKEN` y valores coincidentes de `DASHBOARD_ALLOWED_HOSTS`. Consulta [`.env.example`](./.env.example) y [la política de seguridad](./.github/SECURITY.md).
@@ -2090,7 +2093,7 @@ flowchart LR
   MCP["Authenticated MCP sidecar"] --> APP
 ```
 
-- **Helm:** un único proceso de escritura impuesto por el esquema, compatibilidad con digest, PVC retenido, Ingress o Gateway API, montaje de tokens compatible con External Secret, NetworkPolicy y MCP y ServiceMonitor opcionales.
+- **Helm:** un único proceso de escritura impuesto por el esquema, compatibilidad con digest, PVC retenido, Ingress o Gateway API, montaje de tokens compatible con External Secret, NetworkPolicy y MCP y ServiceMonitor opcionales. Configura `config.DASHBOARD_BASE_URL` y la misma ruta de Ingress para servir la UI bajo un prefijo; las sondas, métricas y MCP siguen esa ruta.
 - **Kustomize:** base restricted-PSS con overlays de desarrollo, staging y producción, además de componentes opcionales para MCP, monitoring, Gateway API y snapshots CSI.
 - **Terraform:** despliega el chart Helm validado en un clúster Kubernetes existente. Las redes de nube, la identidad del clúster, CSI, TLS y la sincronización de secretos siguen a cargo del proveedor.
 - **Operaciones:** copia de seguridad online coherente de SQLite con SHA-256, restauración verificada escalando a cero, despliegue, rollback y teardown con copia previa y comprobaciones de estado autenticadas.

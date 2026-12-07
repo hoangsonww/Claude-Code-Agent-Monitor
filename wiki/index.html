@@ -2024,6 +2024,10 @@ npm run mcp:start:repl         # interactive CLI with tab completion</code></pre
           <div class="section-label">◈ Configuration</div>
           <h2>Configuration</h2>
 
+          <p>
+            To try a local subpath, add <code>DASHBOARD_BASE_URL=/dashboard</code> to the repository-root <code>.env</code>, run <code>npm run dev</code>, and open <code>http://localhost:5173/dashboard/</code>. To serve the built UI locally, also add <code>NODE_ENV=production</code> to <code>.env</code>, run <code>npm run build</code> followed by <code>npm start</code>, and open <code>http://localhost:4820/dashboard/</code>. Use the ports printed by the servers if they differ. Any reverse proxy must forward the prefix unchanged.
+          </p>
+
           <h3>Environment Variables</h3>
           <div class="table-wrap">
             <table>
@@ -2039,6 +2043,11 @@ npm run mcp:start:repl         # interactive CLI with tab completion</code></pre
                   <td><code>DASHBOARD_PORT</code></td>
                   <td><code>4820</code></td>
                   <td>Port the Express server listens on</td>
+                </tr>
+                <tr>
+                  <td><code>DASHBOARD_BASE_URL</code></td>
+                  <td><code>(empty)</code></td>
+                  <td>Optional runtime URL path prefix for reverse-proxy deployments, such as <code>/dashboard</code>. The server injects it into the client, including prebuilt images.</td>
                 </tr>
                 <tr>
                   <td><code>CLAUDE_DASHBOARD_PORT</code></td>
@@ -7322,7 +7331,7 @@ npm run install-hooks</code></pre>
     <!-- Body-content translations — must load before script.js so the
          i18n engine sees window.__WIKI_CONTENT_I18N. Both are deferred, so they
          run in document order. -->
-    <script src="i18n-content.js?v=126" defer></script>
+    <script src="i18n-content.js?v=128" defer></script>
     <script src="script.js?v=59" defer></script>
     <script>
       (function () {

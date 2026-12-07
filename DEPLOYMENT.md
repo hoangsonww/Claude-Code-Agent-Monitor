@@ -100,6 +100,14 @@ npm run install-hooks -- --both --dashboard-port 4820
 
 The dashboard is published on `127.0.0.1:4820`. Claude, Codex, and Cursor homes are mounted read-only (set host-side `CURSOR_HOME` when Cursor is not at `~/.cursor`). Because the container cannot write a host-visible discovery entry, host-installed hooks must embed the published port through `--dashboard-port` (replace `4820` when the mapping differs). Cursor IDE chat titles come from `state.vscdb` outside that home; to use them in a container, mount Cursor's whole `User/globalStorage` directory read-only (not the single file — the store runs in WAL mode) and point `DASHBOARD_CURSOR_STATE_DB` at `state.vscdb` inside it. SQLite and persisted Settings overrides live in named volumes. The image runs as UID/GID 1000, uses a read-only root filesystem through Compose, drops all Linux capabilities, enables `no-new-privileges`, includes Git/OpenSSH/SQLite CLI, and uses Tini as PID 1.
 
+For Compose subpath hosting, set `DASHBOARD_BASE_URL=/dashboard` in the host
+`.env` (or in the mounted `/app/config/.env`). The container health check loads
+the same dotenv file as the server. When enabling MCP, also set
+`MCP_DASHBOARD_BASE_URL=http://agent-monitor:4820/dashboard` in the host `.env`.
+For the complete stack, change `metrics_path` in
+`monitoring/prometheus/prometheus-docker.yml` to `/dashboard/api/metrics`.
+The edge proxy must preserve the prefix.
+
 ### Complete stack
 
 ```bash
@@ -195,6 +203,8 @@ helm upgrade --install agent-monitor deployments/helm/agent-monitor \
 ```
 
 Prefer `image.digest=sha256:...` after CI publishes the image. The chart supports standard Ingress and Gateway API `HTTPRoute`, but the schema rejects enabling both.
+
+To serve the dashboard below a path, set `config.DASHBOARD_BASE_URL` in the Helm values (for example `/dashboard`) and use the same path in `ingress.hosts[].paths[].path`. The chart prefixes health probes, ServiceMonitor metrics, and the MCP sidecar URL; the dashboard server injects the runtime path into the prebuilt client image. Configure the edge proxy to preserve that prefix when forwarding requests.
 
 ### Kustomize
 

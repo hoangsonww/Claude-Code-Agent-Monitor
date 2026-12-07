@@ -620,6 +620,7 @@ flowchart LR
 | 환경 변수 | 기본값 | 목적 |
 | --- | --- | --- |
 | `DASHBOARD_PORT` | `4820` | Express server port. |
+| `DASHBOARD_BASE_URL` | 비어 있음 | Reverse proxy 배포에 사용할 선택적 런타임 URL 경로 접두사입니다(예: `/dashboard`). 서버가 client에 값을 주입하므로 미리 빌드된 Docker 및 Helm 이미지에서도 사용할 수 있습니다. |
 | `CLAUDE_DASHBOARD_PORT` | 미설정(discovery) | Hook handler의 명시적 port override이며 설치 시 `--dashboard-port N`으로 영구 저장할 수 있습니다. |
 | `NODE_ENV` | `development` | 빌드된 client를 제공하려면 `production`을 사용합니다. |
 | `DASHBOARD_UPDATE_CHECK` | 활성화 | 예약 upstream 확인을 끄려면 `0`, `false`, `off`로 설정합니다. |
@@ -653,6 +654,8 @@ flowchart LR
 | `DASHBOARD_ENV_PATH` | 저장소 `.env` | Provider-home override를 저장하는 writable dotenv file입니다. Container 기본값은 `/app/config/.env`입니다. |
 | `CCAM_DASHBOARD_URL` | localhost 검색 | Remote Hook 목적지입니다. Non-loopback URL에는 HTTPS와 Hook token이 필요합니다. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | 미설정 | `x-ccam-hook-token`으로 전송되는 Hook-client credential입니다. |
+
+로컬에서 하위 경로를 시험하려면 저장소 루트의 `.env`에 `DASHBOARD_BASE_URL=/dashboard`를 추가하고 `npm run dev`를 실행한 다음 `http://localhost:5173/dashboard/`를 여세요. 빌드된 UI를 로컬에서 제공하려면 `.env`에 `NODE_ENV=production`도 추가하고 `npm run build`, `npm start` 순서로 실행한 다음 `http://localhost:4820/dashboard/`를 여세요. 서버가 다른 포트를 출력하면 해당 포트를 사용하세요. 모든 reverse proxy는 경로 접두사를 변경 없이 전달해야 합니다.
 
 > [!IMPORTANT]
 > 서버는 기본적으로 loopback에만 연결됩니다. LAN 접근에는 `DASHBOARD_HOST`, `DASHBOARD_TOKEN`, 일치하는 `DASHBOARD_ALLOWED_HOSTS` 값이 필요합니다. [`.env.example`](./.env.example)과 [보안 정책](./.github/SECURITY.md)을 참조하세요.
@@ -2090,7 +2093,7 @@ flowchart LR
 
 `deployments/`는 EKS, GKE, AKS, OKE 및 자체 관리형 클러스터를 포함한 모든 호환 Kubernetes 환경을 대상으로 합니다. CCAM은 SQLite를 사용하므로 모든 지원 manifest는 Recreate 전략과 함께 **persistent volume마다 정확히 하나의 활성 dashboard writer**를 강제합니다. SQLite가 persistence backend인 동안 HPA, active-active, 다중 replica, blue-green, canary는 지원하지 않습니다.
 
-- **Helm:** schema가 다중 replica/HPA를 거부하고 image digest, retained PVC, Ingress 또는 Gateway API, 외부 Secret, NetworkPolicy, 선택적 MCP 및 ServiceMonitor를 지원합니다.
+- **Helm:** schema가 다중 replica/HPA를 거부하고 image digest, retained PVC, Ingress 또는 Gateway API, 외부 Secret, NetworkPolicy, 선택적 MCP 및 ServiceMonitor를 지원합니다. `config.DASHBOARD_BASE_URL`과 같은 Ingress 경로를 설정하면 UI를 경로 접두사 아래 제공하며 probe, metrics, MCP도 해당 경로를 사용합니다.
 - **Kustomize:** Restricted PSS base, dev/staging/production overlay, MCP·monitoring·Gateway API·CSI snapshot component를 제공합니다.
 - **Terraform:** 검증된 Helm chart를 기존 Kubernetes cluster에 배포합니다. Cloud networking, identity, CSI, TLS, secret sync는 플랫폼 계층이 소유합니다.
 - **Operations:** SQLite online backup, integrity check, SHA-256, scale-to-zero restore, deploy/rollback/teardown 전 백업, 인증된 health check를 제공합니다.

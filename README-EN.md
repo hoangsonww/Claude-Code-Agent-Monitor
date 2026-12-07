@@ -618,6 +618,7 @@ flowchart LR
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `DASHBOARD_PORT` | `4820` | Express server port. |
+| `DASHBOARD_BASE_URL` | empty | Optional runtime URL path prefix for reverse-proxy deployments (for example, `/dashboard`). The server injects it into the client, including prebuilt Docker and Helm images. |
 | `CLAUDE_DASHBOARD_PORT` | unset (discovery) | Explicit port override used by the hook handler; persist it during installation with `--dashboard-port N`. |
 | `NODE_ENV` | `development` | Use `production` to serve the built client. |
 | `DASHBOARD_UPDATE_CHECK` | enabled | Set `0`, `false`, or `off` to disable scheduled upstream checks. |
@@ -651,6 +652,8 @@ flowchart LR
 | `DASHBOARD_ENV_PATH` | repo `.env` | Writable dotenv file used to persist provider-home overrides; containers default to `/app/config/.env`. |
 | `CCAM_DASHBOARD_URL` | localhost discovery | Remote hook destination. Non-loopback URLs require HTTPS and a hook token. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | unset | Hook-client credential sent as `x-ccam-hook-token`. |
+
+To try a local subpath, add `DASHBOARD_BASE_URL=/dashboard` to the repository-root `.env`, run `npm run dev`, and open `http://localhost:5173/dashboard/`. To serve the built UI locally, also add `NODE_ENV=production` to `.env`, run `npm run build` followed by `npm start`, and open `http://localhost:4820/dashboard/`. Use the ports printed by the servers if they differ. Any reverse proxy must forward the prefix unchanged.
 
 > [!IMPORTANT]
 > The server is loopback-only by default. LAN access requires `DASHBOARD_HOST`, `DASHBOARD_TOKEN`, and matching `DASHBOARD_ALLOWED_HOSTS` values. See [`.env.example`](./.env.example) and [the security policy](./.github/SECURITY.md).
@@ -2105,7 +2108,7 @@ flowchart LR
   MCP["Authenticated MCP sidecar"] --> APP
 ```
 
-- **Helm:** schema-enforced one writer, digest support, retained PVC, Ingress or Gateway API, External-Secret-compatible token mount, NetworkPolicy, optional MCP and ServiceMonitor.
+- **Helm:** schema-enforced one writer, digest support, retained PVC, Ingress or Gateway API, External-Secret-compatible token mount, NetworkPolicy, optional MCP and ServiceMonitor. Set `config.DASHBOARD_BASE_URL` and the matching Ingress path to host the UI below a prefix; probes, metrics, and MCP follow the configured path.
 - **Kustomize:** restricted-PSS base plus dev/staging/production overlays and optional MCP, monitoring, Gateway API, and CSI snapshot components.
 - **Terraform:** deploys the validated Helm chart to an existing Kubernetes cluster. Cloud networking, cluster identity, CSI, TLS, and secret synchronization remain provider-owned.
 - **Operations:** consistent SQLite online backup with SHA-256, verified restore with scale-to-zero, backup-first deploy/rollback/teardown, and authenticated health checks.

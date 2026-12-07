@@ -618,6 +618,7 @@ flowchart LR
 | Biến môi trường | Mặc định | Mục đích |
 | --- | --- | --- |
 | `DASHBOARD_PORT` | `4820` | Cổng máy chủ Express. |
+| `DASHBOARD_BASE_URL` | để trống | Tiền tố đường dẫn URL tùy chọn lúc chạy khi triển khai sau reverse proxy (ví dụ `/dashboard`). Máy chủ tự chèn giá trị này vào client, kể cả ảnh Docker và Helm đã build sẵn. |
 | `CLAUDE_DASHBOARD_PORT` | chưa đặt (discovery) | Ghi đè cổng tường minh cho trình xử lý hook; lưu bền khi cài đặt bằng `--dashboard-port N`. |
 | `NODE_ENV` | `development` | Dùng `production` để phục vụ client đã build. |
 | `DASHBOARD_UPDATE_CHECK` | bật | Đặt `0`, `false` hoặc `off` để tắt kiểm tra upstream theo lịch. |
@@ -651,6 +652,8 @@ flowchart LR
 | `DASHBOARD_ENV_PATH` | `.env` của kho mã | Tệp dotenv có thể ghi dùng để lưu override thư mục nhà cung cấp; container mặc định dùng `/app/config/.env`. |
 | `CCAM_DASHBOARD_URL` | phát hiện localhost | Đích hook từ xa. URL không phải loopback bắt buộc dùng HTTPS và hook token. |
 | `CCAM_HOOK_TOKEN` / `CCAM_HOOK_TOKEN_FILE` | chưa đặt | Thông tin xác thực client hook gửi dưới dạng `x-ccam-hook-token`. |
+
+Để thử đường dẫn con trên máy cục bộ, thêm `DASHBOARD_BASE_URL=/dashboard` vào `.env` ở thư mục gốc kho mã, chạy `npm run dev`, rồi mở `http://localhost:5173/dashboard/`. Để phục vụ UI đã build trên máy cục bộ, thêm `NODE_ENV=production` vào `.env`, lần lượt chạy `npm run build` và `npm start`, rồi mở `http://localhost:4820/dashboard/`. Nếu máy chủ hiển thị cổng khác, hãy dùng cổng đó. Mọi reverse proxy phải chuyển tiếp nguyên vẹn tiền tố đường dẫn.
 
 > [!IMPORTANT]
 > Máy chủ mặc định chỉ chạy trên loopback. Truy cập LAN cần `DASHBOARD_HOST`, `DASHBOARD_TOKEN` và giá trị `DASHBOARD_ALLOWED_HOSTS` tương ứng. Xem [`.env.example`](./.env.example) và [chính sách bảo mật](./.github/SECURITY.md).
@@ -2068,7 +2071,7 @@ graph LR
 
 `deployments/` chạy trên mọi Kubernetes tương thích, gồm EKS, GKE, AKS, OKE và cụm tự quản lý. CCAM dùng SQLite, vì vậy mọi manifest được hỗ trợ đều bắt buộc **chính xác một dashboard writer đang hoạt động trên mỗi persistent volume** với Recreate. HPA, active-active, nhiều replica, blue-green và canary không được hỗ trợ khi SQLite vẫn là persistence backend.
 
-- **Helm:** schema chặn nhiều replica/HPA, hỗ trợ image digest, retained PVC, Ingress hoặc Gateway API, external Secret, NetworkPolicy, MCP và ServiceMonitor tùy chọn.
+- **Helm:** schema chặn nhiều replica/HPA, hỗ trợ image digest, retained PVC, Ingress hoặc Gateway API, external Secret, NetworkPolicy, MCP và ServiceMonitor tùy chọn. Đặt `config.DASHBOARD_BASE_URL` cùng đường dẫn Ingress tương ứng để phục vụ UI dưới một tiền tố; probe, metrics và MCP sẽ dùng cùng đường dẫn.
 - **Kustomize:** Restricted PSS base, overlay dev/staging/production, component MCP, monitoring, Gateway API và CSI snapshot.
 - **Terraform:** triển khai Helm chart đã kiểm chứng lên Kubernetes cluster có sẵn; networking, identity, CSI, TLS và secret sync do lớp cloud quản lý.
 - **Operations:** SQLite online backup, integrity check, SHA-256, scale-to-zero restore, backup trước deploy/rollback/teardown và health check có auth.
