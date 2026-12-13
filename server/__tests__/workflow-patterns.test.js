@@ -166,6 +166,18 @@ const SCOPES = [
   ["long", { sources: ["long"] }, "s.source IN (?)", ["long"]],
 ];
 
+// node:sqlite on Node 22 and 24 returns a text value only up to its first NUL, whatever the
+// query, so patterns with a NUL can only be compared on drivers that return them whole.
+function returnsTextWithNul(Constructor) {
+  const probe = new Constructor(":memory:");
+  try {
+    const value = probe.prepare("SELECT 'a' || char(0) || 'b' as value").get().value;
+    return value.length === 3;
+  } finally {
+    probe.close();
+  }
+}
+
 describe("workflow patterns", () => {
   it("has subagents that start together and patterns that tie at the cut", () => {
     const together = db
@@ -201,7 +213,11 @@ describe("workflow patterns", () => {
     ["compat", Compat],
   ]) {
     for (const [label, scope, sessionWhere, params] of SCOPES) {
-      it(`${driver}: matches walking every session (${label})`, { skip: !Constructor }, () => {
+      let skip = !Constructor;
+      if (Constructor && label === "nul" && !returnsTextWithNul(Constructor)) {
+        skip = "this driver returns text only up to its first NUL";
+      }
+      it(`${driver}: matches walking every session (${label})`, { skip }, () => {
         const connection = new Constructor(FILE, { readonly: true });
         try {
           const { patterns } = workflowAggregate(connection, scope).patterns;
