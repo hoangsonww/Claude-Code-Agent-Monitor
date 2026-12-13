@@ -1,5 +1,5 @@
 /**
- * @file Executes backend-defined aggregate, cost snapshot, task-event and event-page reads outside the HTTP thread using
+ * @file Executes backend-defined aggregate, analytics, workflow, cost snapshot, task-event and event-page reads outside the HTTP thread using
  * a read-only connection. Opens no application DB module and runs no migrations.
  * Each connection closes before its result is delivered, including on errors.
  * An event page that carries a size query is measured in SQLite before any row
@@ -9,6 +9,9 @@
 const { parentPort, workerData } = require("node:worker_threads");
 const { performance } = require("node:perf_hooks");
 const scoped = require("./scoped-stats");
+const { analyticsAggregate } = require("./analytics-aggregate");
+const { workflowAggregate } = require("./workflow-aggregate");
+const { readPricingRules } = require("./pricing-rules");
 
 let Database;
 try {
@@ -64,9 +67,7 @@ function readQuery(db, query) {
   if (query.op === "cost") {
     return {
       dailyTokens: readQuery(db, { ...query, op: "all" }),
-      rules: db.prepare("SELECT * FROM model_pricing ORDER BY display_name ASC").all(),
-      gptRules: db.prepare("SELECT * FROM gpt_model_pricing ORDER BY display_name ASC").all(),
-      cursorRules: db.prepare("SELECT * FROM cursor_model_pricing ORDER BY display_name ASC").all(),
+      ...readPricingRules(db),
     };
   }
   if (query.op === "get" || query.op === "all") {
@@ -85,6 +86,8 @@ function readQuery(db, query) {
       ? statement.get(...(query.params || []))
       : statement.all(...(query.params || []));
   }
+  if (query.op === "analytics") return analyticsAggregate(db, query.scope);
+  if (query.op === "workflows") return workflowAggregate(db, query.scope);
   if (query.op !== "stats") throw new Error("Unsupported database read");
   const { sources, providers, todayStart } = query;
   const isScoped = !!sources || !!providers;
@@ -95,10 +98,10 @@ function readQuery(db, query) {
     : db.prepare(scoped.globalStatsSql(db)).get();
   const agents = isScoped
     ? scoped.agentStatusCounts(db, sources, providers)
-    : db.prepare("SELECT status, COUNT(*) as count FROM agents GROUP BY status").all();
+    : db.prepare(scoped.AGENT_STATUS_COUNTS_SQL).all();
   const sessions = isScoped
     ? scoped.sessionStatusCounts(db, sources, providers)
-    : db.prepare("SELECT status, COUNT(*) as count FROM sessions GROUP BY status").all();
+    : db.prepare(scoped.SESSION_STATUS_COUNTS_SQL).all();
   const today = isScoped
     ? scoped.countEventsToday(db, sources, providers, todayStart)
     : db.prepare("SELECT COUNT(*) as count FROM events WHERE created_at >= ?").get(todayStart);

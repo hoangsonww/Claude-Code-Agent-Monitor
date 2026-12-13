@@ -6,6 +6,8 @@
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
+const { pricedWithClaudeRates } = require("./pricing-constants");
+
 function placeholders(values) {
   return values.map(() => "?").join(",");
 }
@@ -68,6 +70,9 @@ function statsOverview(db, sources, providers) {
     )
     .get(...scope.params, ...active.params, ...scope.params, ...scope.params, ...scope.params);
 }
+
+const AGENT_STATUS_COUNTS_SQL = "SELECT status, COUNT(*) as count FROM agents GROUP BY status";
+const SESSION_STATUS_COUNTS_SQL = "SELECT status, COUNT(*) as count FROM sessions GROUP BY status";
 
 function agentStatusCounts(db, sources, providers) {
   const scope = sessionSubquery(sources, providers);
@@ -191,18 +196,56 @@ function avgEventsPerSession(db, sources, providers) {
     .get(...sessions.params, ...scope.params);
 }
 
-function scopedTokenUsageWithDate(db, sources, providers) {
+/**
+ * Token usage for pricing, grouped by every field the cost functions in
+ * routes/pricing.js read from a row: the owning session's provider and start
+ * date (date-effective rates), the model and its rate modifiers. The parts of
+ * the Claude calculation that are decided per row are settled before summing:
+ * code execution is counted only where the row would be charged for it, and
+ * rows with web search or fetch requests are grouped apart so their surcharges
+ * cannot make another row's code execution free; Claude-priced cache writes are
+ * summed as at least the row's 1h subset, which the 5m remainder is clamped to.
+ * Pricing the groups therefore costs the same as pricing each token_usage row,
+ * up to floating-point rounding, and the result grows with distinct days and
+ * models rather than with sessions.
+ */
+function tokenUsageForPricing(db, sources, providers) {
   const scope = sessionScope(sources, providers, "s");
-  return db
+  const groups = db
     .prepare(
-      `SELECT tu.*, s.provider, DATE(s.started_at) as date
-       FROM token_usage tu JOIN sessions s ON s.id = tu.session_id ${scope.where}`
+      `SELECT
+        s.provider as provider,
+        DATE(s.started_at) as date,
+        tu.model as model,
+        tu.speed as speed,
+        tu.inference_geo as inference_geo,
+        tu.service_tier as service_tier,
+        tu.context_size as context_size,
+        SUM(tu.input_tokens) as input_tokens,
+        SUM(tu.output_tokens) as output_tokens,
+        SUM(tu.cache_read_tokens) as cache_read_tokens,
+        SUM(tu.cache_write_tokens) as cache_write_tokens,
+        SUM(MAX(tu.cache_write_tokens, tu.cache_write_1h_tokens)) as claude_cache_write_tokens,
+        SUM(tu.cache_write_1h_tokens) as cache_write_1h_tokens,
+        SUM(tu.web_search_requests) as web_search_requests,
+        SUM(tu.web_fetch_requests) as web_fetch_requests,
+        SUM(CASE WHEN tu.web_search_requests > 0 OR tu.web_fetch_requests > 0 THEN 0
+                 ELSE MAX(tu.code_execution_requests, 0) END) as code_execution_requests
+       FROM token_usage tu JOIN sessions s ON s.id = tu.session_id ${scope.where}
+       GROUP BY s.provider, DATE(s.started_at), tu.model, tu.speed, tu.inference_geo,
+         tu.service_tier, tu.context_size, tu.web_search_requests > 0 OR tu.web_fetch_requests > 0`
     )
     .all(...scope.params);
+  return groups.map(({ claude_cache_write_tokens, ...group }) => {
+    if (!pricedWithClaudeRates(group.provider)) return group;
+    return { ...group, cache_write_tokens: claude_cache_write_tokens };
+  });
 }
 
 module.exports = {
   GLOBAL_STATS_SQL,
+  AGENT_STATUS_COUNTS_SQL,
+  SESSION_STATUS_COUNTS_SQL,
   globalStatsSql,
   statsOverview,
   agentStatusCounts,
@@ -216,5 +259,5 @@ module.exports = {
   totalSubagentCount,
   eventTypeCounts,
   avgEventsPerSession,
-  scopedTokenUsageWithDate,
+  tokenUsageForPricing,
 };

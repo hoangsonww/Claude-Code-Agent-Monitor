@@ -38,6 +38,7 @@ try {
 const path = require("path");
 const fs = require("fs");
 const { getDataDir } = require("./lib/claude-home");
+const { PRICING_SQL } = require("./lib/pricing-rules");
 
 /**
  * Seed `targetPath` from the richest pre-existing database when none exists
@@ -490,6 +491,12 @@ db.exec(`
   -- tool_name, so a partial index stays small, and it makes the GROUP BY a
   -- covering-index scan -- the same query then measured 0.25s.
   CREATE INDEX IF NOT EXISTS idx_events_tool_name ON events(tool_name) WHERE tool_name IS NOT NULL;
+  -- The workflows tool-flow panel pairs each tool event with the next tool event
+  -- of its session (LEAD over session_id, id). This partial index holds exactly
+  -- those columns in that order, so the window scan never reads the events
+  -- table; without it every pair costs random table-row reads.
+  CREATE INDEX IF NOT EXISTS idx_events_session_tool
+    ON events(session_id, id, tool_name) WHERE tool_name IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_agents_session_type ON agents(session_id, type);
   CREATE INDEX IF NOT EXISTS idx_dashboard_runs_started ON dashboard_runs(started_at DESC);
   CREATE INDEX IF NOT EXISTS idx_dashboard_runs_session ON dashboard_runs(session_id);
@@ -2100,8 +2107,8 @@ const stmts = {
   countEventsSince: db.prepare("SELECT COUNT(*) as count FROM events WHERE created_at >= ?"),
 
   stats: db.prepare(require("./lib/scoped-stats").GLOBAL_STATS_SQL),
-  agentStatusCounts: db.prepare("SELECT status, COUNT(*) as count FROM agents GROUP BY status"),
-  sessionStatusCounts: db.prepare("SELECT status, COUNT(*) as count FROM sessions GROUP BY status"),
+  agentStatusCounts: db.prepare(require("./lib/scoped-stats").AGENT_STATUS_COUNTS_SQL),
+  sessionStatusCounts: db.prepare(require("./lib/scoped-stats").SESSION_STATUS_COUNTS_SQL),
 
   // Legacy additive upsert. Targets the standard/global/standard bucket; kept
   // for backward compatibility with any caller using the original 6-arg shape.
@@ -2286,18 +2293,6 @@ const stmts = {
       byte_offset = excluded.byte_offset,
       updated_at = excluded.updated_at
   `),
-  getTokenTotals: db.prepare(`
-    SELECT
-      COALESCE(SUM(input_tokens + baseline_input), 0) as total_input,
-      COALESCE(SUM(output_tokens + baseline_output), 0) as total_output,
-      COALESCE(SUM(cache_read_tokens + baseline_cache_read), 0) as total_cache_read,
-      COALESCE(SUM(cache_write_tokens + baseline_cache_write), 0) as total_cache_write,
-      COALESCE(SUM(cache_write_1h_tokens + baseline_cache_write_1h), 0) as total_cache_write_1h,
-      COALESCE(SUM(web_search_requests + baseline_web_search), 0) as total_web_search,
-      COALESCE(SUM(web_fetch_requests + baseline_web_fetch), 0) as total_web_fetch,
-      COALESCE(SUM(code_execution_requests + baseline_code_execution), 0) as total_code_execution
-    FROM token_usage
-  `),
   getTokensBySession: db.prepare(
     `SELECT model, speed, inference_geo, service_tier, context_size,
       input_tokens + baseline_input as input_tokens,
@@ -2312,7 +2307,7 @@ const stmts = {
   ),
 
   // Model pricing
-  listPricing: db.prepare("SELECT * FROM model_pricing ORDER BY display_name ASC"),
+  listPricing: db.prepare(PRICING_SQL.rules),
   getPricing: db.prepare("SELECT * FROM model_pricing WHERE model_pattern = ?"),
   upsertPricing: db.prepare(`
     INSERT INTO model_pricing (model_pattern, display_name, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, cache_write_1h_per_mtok, fast_input_per_mtok, fast_output_per_mtok, updated_at)
@@ -2359,7 +2354,7 @@ const stmts = {
       LIMIT 1`
   ),
   // GPT / Codex pricing
-  listGptPricing: db.prepare("SELECT * FROM gpt_model_pricing ORDER BY display_name ASC"),
+  listGptPricing: db.prepare(PRICING_SQL.gptRules),
   getGptPricing: db.prepare("SELECT * FROM gpt_model_pricing WHERE model_pattern = ?"),
   upsertGptPricing: db.prepare(`
     INSERT INTO gpt_model_pricing (
@@ -2389,7 +2384,7 @@ const stmts = {
   deleteGptPricing: db.prepare("DELETE FROM gpt_model_pricing WHERE model_pattern = ?"),
   // Cursor pricing uses the four columns published by Cursor for both native
   // and routed third-party models.
-  listCursorPricing: db.prepare("SELECT * FROM cursor_model_pricing ORDER BY display_name ASC"),
+  listCursorPricing: db.prepare(PRICING_SQL.cursorRules),
   getCursorPricing: db.prepare("SELECT * FROM cursor_model_pricing WHERE model_pattern = ?"),
   upsertCursorPricing: db.prepare(`
     INSERT INTO cursor_model_pricing
@@ -2404,47 +2399,6 @@ const stmts = {
       updated_at = excluded.updated_at
   `),
   deleteCursorPricing: db.prepare("DELETE FROM cursor_model_pricing WHERE model_pattern = ?"),
-  toolUsageCounts: db.prepare(`
-    SELECT tool_name, COUNT(*) as count
-    FROM events
-    WHERE tool_name IS NOT NULL
-    GROUP BY tool_name
-    ORDER BY count DESC
-    LIMIT 20
-  `),
-  // Accept a timezone modifier (e.g. '-420 minutes') so GROUP BY uses local dates
-  dailyEventCounts: db.prepare(`
-    SELECT DATE(created_at, ?) as date, COUNT(*) as count
-    FROM events
-    WHERE created_at >= DATE('now', '-365 days')
-    GROUP BY 1
-    ORDER BY date ASC
-  `),
-  dailySessionCounts: db.prepare(`
-    SELECT DATE(started_at, ?) as date, COUNT(*) as count
-    FROM sessions
-    WHERE started_at >= DATE('now', '-365 days')
-    GROUP BY 1
-    ORDER BY date ASC
-  `),
-  agentTypeDistribution: db.prepare(`
-    SELECT subagent_type, COUNT(*) as count
-    FROM agents
-    WHERE type = 'subagent' AND subagent_type IS NOT NULL
-    GROUP BY subagent_type
-    ORDER BY count DESC
-  `),
-  totalSubagentCount: db.prepare("SELECT COUNT(*) as count FROM agents WHERE type = 'subagent'"),
-  eventTypeCounts: db.prepare(`
-    SELECT event_type, COUNT(*) as count
-    FROM events
-    GROUP BY event_type
-    ORDER BY count DESC
-  `),
-  avgEventsPerSession: db.prepare(`
-    SELECT ROUND(CAST(COUNT(*) AS REAL) / MAX(1, (SELECT COUNT(*) FROM sessions)), 1) as avg
-    FROM events
-  `),
 
   // Per-session aggregations powering the SessionOverview panel.
   sessionEventCount: db.prepare("SELECT COUNT(*) as count FROM events WHERE session_id = ?"),
@@ -2839,6 +2793,27 @@ function readDashboardStats(sources, providers, todayStart) {
   return compactRead(query, cacheKey);
 }
 
+// The analytics and workflows bundles scan the events table on every request.
+// They run on the worker so a slow read never stalls hooks, health checks or
+// other pages, and concurrent requests for the same scope share one read. Both
+// depend on the clock (rolling windows, open-session durations), so they are
+// never served from the generation cache.
+function readAnalyticsAggregate(scope) {
+  if (!queryReader) {
+    const { analyticsAggregate } = require("./lib/analytics-aggregate");
+    return Promise.resolve(analyticsAggregate(db, scope));
+  }
+  return queryReader.read({ op: "analytics", scope }, databaseGeneration(db));
+}
+
+function readWorkflowAggregate(scope) {
+  if (!queryReader) {
+    const { workflowAggregate } = require("./lib/workflow-aggregate");
+    return Promise.resolve(workflowAggregate(db, scope));
+  }
+  return queryReader.read({ op: "workflows", scope }, databaseGeneration(db));
+}
+
 module.exports = {
   optimizeQueryPlanner,
   readCountQuery,
@@ -2846,6 +2821,8 @@ module.exports = {
   readEventPageQuery,
   readCostQuery,
   readDashboardStats,
+  readAnalyticsAggregate,
+  readWorkflowAggregate,
   TASK_EVENTS_SQL,
   db,
   stmts,

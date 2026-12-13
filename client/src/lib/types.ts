@@ -2406,7 +2406,7 @@ export interface SessionStats {
 
 // ───── Workflow intelligence (events-derived) ─────
 // The analytics panels on the Workflows page. Every type below is COMPUTED by
-// the server from `DashboardEvent`/`Agent` rows (server/routes/workflows.js) -
+// the server from `DashboardEvent`/`Agent` rows (server/lib/workflow-aggregate.js) -
 // none of them is a stored table. They all honor the same optional
 // session-status filter and are bundled together in {@link WorkflowData}.
 // NOTE: distinct from the "Workflow-tool runs" section further down, which is
@@ -2414,7 +2414,7 @@ export interface SessionStats {
 
 /** Headline metrics card data for the Workflows page - aggregated across
  *  sessions matching the optional status filter. From `getWorkflowStats` in
- *  server/routes/workflows.js. */
+ *  server/lib/workflow-aggregate.js. */
 export interface WorkflowStats {
   /** Sessions considered (after the optional status filter). Denominator for the
    *  per-session averages below. */
@@ -2456,7 +2456,7 @@ export interface OrchestrationEdge {
 }
 
 /** Data for the Workflows page's orchestration graph - who delegates to whom.
- *  From `getOrchestrationData` in server/routes/workflows.js. */
+ *  From `getOrchestrationData` in server/lib/workflow-aggregate.js. */
 export interface OrchestrationData {
   /** Number of sessions the graph was computed over (after the status filter). */
   sessionCount: number;
@@ -2490,7 +2490,7 @@ export interface ToolFlowTransition {
 }
 
 /** Data for the Workflows page's tool-flow Sankey/graph. From
- *  `getToolFlowData` in server/routes/workflows.js (top 50 transitions,
+ *  `getToolFlowData` in server/lib/workflow-aggregate.js (top 50 transitions,
  *  top 15 tools by count). */
 export interface ToolFlowData {
   /** The adjacency edges (top 50); see {@link ToolFlowTransition}. The links of
@@ -2502,7 +2502,7 @@ export interface ToolFlowData {
 }
 
 /** Per-subagent-type effectiveness row for the Workflows page (top 12 by
- *  volume). From `getSubagentEffectiveness` in server/routes/workflows.js. */
+ *  volume). From `getSubagentEffectiveness` in server/lib/workflow-aggregate.js. */
 export interface SubagentEffectivenessItem {
   /** The subagent type this row summarizes. */
   subagent_type: string;
@@ -2539,7 +2539,7 @@ export interface WorkflowPattern {
 }
 
 /** Data for the Workflows page's pattern-mining panel (top 10 patterns).
- *  From `getWorkflowPatterns` in server/routes/workflows.js. */
+ *  From `getWorkflowPatterns` in server/lib/workflow-aggregate.js. */
 export interface WorkflowPatternsData {
   /** The mined recurring subagent-type sequences; see {@link WorkflowPattern}. */
   patterns: WorkflowPattern[];
@@ -2611,7 +2611,7 @@ export interface ConcurrencyLane {
 }
 
 /** Data for the Workflows page's concurrency chart. From `getConcurrencyData`
- *  in server/routes/workflows.js (computed only from sessions that have ended). */
+ *  in server/lib/workflow-aggregate.js (computed only from sessions that have ended). */
 export interface ConcurrencyData {
   /** One averaged lane per role/subagent-type; see {@link ConcurrencyLane}.
    *  Overlapping `avgStart`/`avgEnd` ranges reveal which roles tend to run

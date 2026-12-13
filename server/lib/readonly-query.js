@@ -1,6 +1,6 @@
 /**
  * @file Bounded, lazy read-only SQLite worker for dashboard counts, cost snapshots,
- * task events and event pages.
+ * analytics and workflow aggregates, task events and event pages.
  * Active reads share only within one database write generation; identical queued
  * reads share their future snapshot. Idle workers hold no connection or Node ref.
  * A worker that runs out of heap during a started read rejects only that read;
