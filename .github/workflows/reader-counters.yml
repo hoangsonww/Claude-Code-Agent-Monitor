@@ -49,6 +49,7 @@ jobs:
           server/__tests__/stats-responsive.test.js
           server/__tests__/query-scope.test.js
           server/__tests__/query-planner.test.js
+          server/__tests__/agent-cooccurrence.test.js
       - name: Test nested transaction parity
         run: node --test --test-concurrency=1 server/__tests__/compat-sqlite-transactions.test.js
       - name: Test imports with the builtin SQLite backend

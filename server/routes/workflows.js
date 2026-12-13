@@ -16,6 +16,7 @@ const {
   sessionIdInSourcesClause,
 } = require("../lib/source-filter");
 const { resolveCursorSessionId } = require("../lib/cursor-session-identity");
+const { agentCooccurrence } = require("../lib/agent-cooccurrence");
 
 const router = Router();
 
@@ -801,30 +802,7 @@ function getCompactionImpact(statusFilter) {
 }
 
 function getAgentCooccurrence(statusFilter) {
-  const sf = sessionIdFilter(statusFilter);
-  const firstAgentSessions = sessionIdFilter(statusFilter, "a1.session_id");
-
-  // Directed: which agent type runs AFTER which other type in the same session
-  // a1 started before a2 → edge a1 → a2 with count
-  const pairs = db
-    .prepare(
-      `SELECT a1.subagent_type as source, a2.subagent_type as target,
-              COUNT(*) as weight
-       FROM agents a1
-       JOIN agents a2 ON a1.session_id = a2.session_id
-         AND a1.started_at < a2.started_at
-         AND a1.id != a2.id
-       WHERE a1.type = 'subagent' AND a2.type = 'subagent'
-         AND a1.subagent_type IS NOT NULL AND a2.subagent_type IS NOT NULL
-         AND a1.subagent_type != 'compaction' AND a2.subagent_type != 'compaction'${firstAgentSessions.clause}
-       GROUP BY a1.subagent_type, a2.subagent_type
-       HAVING weight >= 2
-       ORDER BY weight DESC
-       LIMIT 40`
-    )
-    .all(...firstAgentSessions.params);
-
-  return pairs;
+  return agentCooccurrence(db, (column) => sessionIdFilter(statusFilter, column));
 }
 
 // ── Build agent tree from flat list ──
