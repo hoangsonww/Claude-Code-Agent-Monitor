@@ -2,7 +2,8 @@
  * @file Workflow pattern detection counts patterns in SQLite and returns only the top ten. The
  * result must match walking every session's subagent sequence in JavaScript, with both SQLite
  * drivers: the same counts, the order of patterns that tie on count, subagents that started at
- * the same moment, and subagent types that contain the step separator or are stored as blobs.
+ * the same moment, long sessions, and subagent types that contain the step separator or a NUL
+ * character or are stored as blobs.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -48,7 +49,8 @@ const insertAgent = db.prepare(
 function craftedSession(id, source, types) {
   insertSession.run(id, id, "completed", "2026-12-02T00:00:00.000Z", "claude", source);
   types.forEach((type, i) => {
-    insertAgent.run(`${id}-${i}`, id, "Sub", "subagent", type, `2026-12-02T00:0${i}:00.000Z`);
+    const startedAt = new Date(Date.UTC(2026, 11, 2) + i * 1000).toISOString();
+    insertAgent.run(`${id}-${i}`, id, "Sub", "subagent", type, startedAt);
   });
 }
 
@@ -91,9 +93,17 @@ db.transaction(() => {
   craftedSession("crafted-3", "crafted", ["E", "F", "G", "H"]);
   craftedSession("crafted-4", "crafted", ["x→y", "z"]);
   craftedSession("crafted-5", "crafted", ["x→y", "z"]);
-  // Types bound as blobs.
+  // Types bound as blobs, types with a NUL character, and two sessions of 1,000 subagents
+  // that include a type with 500 separators.
   craftedSession("blob-1", "blob", [Buffer.from("P"), Buffer.from("Q")]);
   craftedSession("blob-2", "blob", [Buffer.from("P"), Buffer.from("Q")]);
+  craftedSession("nul-1", "nul", ["A\u0000B", "C", "D"]);
+  craftedSession("nul-2", "nul", ["A\u0000B", "C", "D"]);
+  craftedSession("nul-3", "nul", ["E\u0000→F", "C", "D"]);
+  const long = Array.from({ length: 999 }, (_, i) => TYPES[(i * i) % TYPES.length]);
+  long.splice(500, 0, "x→".repeat(500) + "y");
+  craftedSession("long-1", "long", long);
+  craftedSession("long-2", "long", long.slice().reverse());
 })();
 
 after(() => {
@@ -152,6 +162,8 @@ const SCOPES = [
   ],
   ["crafted", { sources: ["crafted"] }, "s.source IN (?)", ["crafted"]],
   ["blob", { sources: ["blob"] }, "s.source IN (?)", ["blob"]],
+  ["nul", { sources: ["nul"] }, "s.source IN (?)", ["nul"]],
+  ["long", { sources: ["long"] }, "s.source IN (?)", ["long"]],
 ];
 
 describe("workflow patterns", () => {

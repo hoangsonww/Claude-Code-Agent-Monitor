@@ -381,36 +381,62 @@ function getWorkflowPatterns(db, statusFilter) {
   // 2-step windows and then its 3-step windows, left to right. SQLite does the
   // counting, so only those ten rows reach JavaScript however varied the history.
   //
-  // `steps` splits each sequence on '→' (as the pattern steps are split below),
-  // carrying the two previous steps so each row closes one 2-step and one 3-step
-  // window. The ORDER BY packs the walk position into one integer so MIN() finds a
-  // pattern's first occurrence: phase (0 full sequence, 1 window) above 32 bits of
-  // session rank, 2 bits of window width and 24 bits of step position. It stays out
-  // of the result columns because node:sqlite rejects integers above 2^53.
+  // Subagents that start at the same moment run in insertion order, as the ordered
+  // scan has always returned them. A step is a subagent type split on '→' (the
+  // separator the pattern steps are split on below). Sessions whose types contain
+  // no '→' take their windows straight from the ordered rows, one row per step. A
+  // session with such a type is split piece by piece: the type is quoted as a JSON
+  // string with each '→' turned into '","', so json_each yields its pieces in one
+  // pass, escapes and embedded NULs included. Every intermediate row holds one step,
+  // so a long session or type costs rows, not copies of what remains. The ORDER BY
+  // packs the walk position into one integer so MIN() finds a pattern's first
+  // occurrence: phase (0 full sequence, 1 window) above 32 bits of session rank,
+  // 2 bits of window width and 24 bits of step position. It stays out of the result
+  // columns because node:sqlite rejects integers above 2^53.
   const top = db
     .prepare(
-      `WITH RECURSIVE sequences AS (
-         SELECT ROW_NUMBER() OVER (ORDER BY session_id) as session_rank, sequence
+      `WITH ordered AS (
+         SELECT session_id, subagent_type,
+                ROW_NUMBER() OVER by_start - 1 as agent_position,
+                LAG(subagent_type, 1) OVER by_start as previous,
+                LAG(subagent_type, 2) OVER by_start as before_previous
+         FROM agents
+         WHERE type = 'subagent' AND subagent_type IS NOT NULL${sf.clause}
+         WINDOW by_start AS (PARTITION BY session_id ORDER BY started_at, rowid)
+       ),
+       sequences AS (
+         SELECT session_id, ROW_NUMBER() OVER (ORDER BY session_id) as session_rank, sequence
          FROM (
            SELECT session_id, GROUP_CONCAT(subagent_type, '→') as sequence
-           FROM (
-             SELECT session_id, subagent_type
-             FROM agents
-             WHERE type = 'subagent' AND subagent_type IS NOT NULL${sf.clause}
-             ORDER BY session_id, started_at ASC
-           )
+           FROM (SELECT session_id, subagent_type FROM ordered ORDER BY session_id, agent_position)
            GROUP BY session_id
            HAVING COUNT(*) >= 2
          )
        ),
-       steps(session_rank, position, step, previous, before_previous, rest) AS (
-         SELECT session_rank, -1, NULL, NULL, NULL, sequence || '→' FROM sequences
+       split_sessions AS (
+         SELECT DISTINCT session_id FROM ordered
+         WHERE instr(CAST(subagent_type AS BLOB), X'E28692') > 0
+       ),
+       parts(session_id, agent_position, part, step) AS (
+         SELECT session_id, agent_position, 0, subagent_type
+         FROM ordered
+         WHERE session_id IN split_sessions
+           AND instr(CAST(subagent_type AS BLOB), X'E28692') = 0
          UNION ALL
-         SELECT session_rank, position + 1,
-                substr(rest, 1, instr(rest, '→') - 1), step, previous,
-                substr(rest, instr(rest, '→') + 1)
-         FROM steps
-         WHERE rest != ''
+         SELECT o.session_id, o.agent_position, piece.key, piece.value
+         FROM ordered o,
+              json_each('[' || replace(json_quote(CAST(o.subagent_type AS TEXT)), '→', '","') || ']') piece
+         WHERE instr(CAST(o.subagent_type AS BLOB), X'E28692') > 0
+       ),
+       steps(session_rank, position, step, previous, before_previous) AS (
+         SELECT s.session_rank, o.agent_position, o.subagent_type, o.previous, o.before_previous
+         FROM ordered o JOIN sequences s ON s.session_id = o.session_id
+         WHERE o.session_id NOT IN split_sessions
+         UNION ALL
+         SELECT s.session_rank, ROW_NUMBER() OVER by_piece - 1, p.step,
+                LAG(p.step, 1) OVER by_piece, LAG(p.step, 2) OVER by_piece
+         FROM parts p JOIN sequences s ON s.session_id = p.session_id
+         WINDOW by_piece AS (PARTITION BY p.session_id ORDER BY p.agent_position, p.part)
        ),
        occurrences(pattern, phase, session_rank, width, position) AS (
          SELECT sequence, 0, session_rank, 0, 0 FROM sequences
