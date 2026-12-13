@@ -1,8 +1,8 @@
 /**
  * @file Pricing the grouped token usage behind GET /api/analytics costs the same as pricing every
- * token_usage row: across providers, rate modifiers, date-effective intro rates, data scopes, rows
- * whose web search or fetch requests make their code execution free, and rows whose 1h cache
- * writes exceed their total.
+ * token_usage row: across providers, rate modifiers, date-effective intro rates and data scopes,
+ * and for the malformed rows an import can hold: code execution that web requests make free even
+ * when another row's counts offset them, negative counters, and 1h cache writes above the total.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -83,6 +83,42 @@ session("2026-09-04T00:00:00.000Z", "claude", "local", [
 ]);
 session("2026-09-04T01:00:00.000Z", "claude", "local", [
   { model: "claude-sonnet-5-20260801", cacheWrite: 1000000, cacheWrite1h: 0 },
+]);
+// Codex and Cursor price the recorded cache-write total as it is, which only shows with a rate
+// card that charges for cache writes.
+db.prepare(
+  `INSERT INTO gpt_model_pricing (model_pattern, display_name, short_input_per_mtok,
+     short_cached_input_per_mtok, short_cache_write_per_mtok, short_output_per_mtok)
+   VALUES ('gpt-cache-write-test%', 'GPT cache-write test', 1, 0.1, 2, 8)`
+).run();
+db.prepare(
+  `INSERT INTO cursor_model_pricing (model_pattern, display_name, input_per_mtok,
+     cache_write_per_mtok, cache_read_per_mtok, output_per_mtok)
+   VALUES ('cursor-cache-write-test%', 'Cursor cache-write test', 1, 3, 0.1, 8)`
+).run();
+for (const [provider, model] of [
+  ["codex", "gpt-cache-write-test-1"],
+  ["cursor", "cursor-cache-write-test-1"],
+]) {
+  session("2026-09-01T06:00:00.000Z", provider, "local", [
+    { model, cacheWrite: 0, cacheWrite1h: 1000000 },
+  ]);
+  session("2026-09-01T07:00:00.000Z", provider, "local", [
+    { model, cacheWrite: 1000000, cacheWrite1h: 0 },
+  ]);
+}
+
+// Rows of one pricing key whose web counts offset each other: each row's web request
+// makes its own code execution free, though the summed web counts are zero.
+session("2026-09-03T03:00:00.000Z", "claude", "local", [
+  { model: "claude-opus-5-5-20261101", codeExecution: 10000, webSearch: 1, webFetch: -1 },
+]);
+session("2026-09-03T04:00:00.000Z", "claude", "local", [
+  { model: "claude-opus-5-5-20261101", codeExecution: 10000, webSearch: -1, webFetch: 1 },
+]);
+// A negative code-execution count is charged as none, not netted against another row.
+session("2026-09-03T05:00:00.000Z", "claude", "local", [
+  { model: "claude-opus-5-5-20261101", codeExecution: -5000 },
 ]);
 
 for (let i = 0; i < 4; i++) {

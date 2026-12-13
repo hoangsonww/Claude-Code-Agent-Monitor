@@ -370,62 +370,72 @@ function getWorkflowPatterns(db, statusFilter) {
   const sf = sessionIdFilter(statusFilter);
   const ss = statusClause(statusFilter);
 
-  // Ordered subagent sequence per session, counted per distinct sequence. Sequences
-  // come in order of the first session (by id) that ran them, so patterns that tie
-  // on count keep the order they would have if every session were walked in turn.
-  const sequences = db
-    .prepare(
-      `SELECT sequence, COUNT(*) as sessions FROM (
-         SELECT session_id, GROUP_CONCAT(subagent_type, '→') as sequence
-         FROM (
-           SELECT session_id, subagent_type
-           FROM agents
-           WHERE type = 'subagent' AND subagent_type IS NOT NULL${sf.clause}
-           ORDER BY session_id, started_at ASC
-         )
-         GROUP BY session_id
-         HAVING COUNT(*) >= 2
-       )
-       GROUP BY sequence
-       ORDER BY MIN(session_id)`
-    )
-    .all(...sf.params);
-
-  // Count pattern frequencies
-  const patternCounts = {};
   const totalSessions = db
     .prepare(`SELECT COUNT(*) as c FROM sessions s WHERE 1=1${ss.clause}`)
     .get(...ss.params).c;
-  for (const row of sequences) {
-    patternCounts[row.sequence] = (patternCounts[row.sequence] || 0) + row.sessions;
-  }
 
-  // Also count 2-step and 3-step sub-patterns
-  for (const row of sequences) {
-    const steps = row.sequence.split("→");
-    // 2-step windows
-    for (let i = 0; i < steps.length - 1; i++) {
-      const sub = steps.slice(i, i + 2).join("→");
-      patternCounts[sub] = (patternCounts[sub] || 0) + row.sessions;
-    }
-    // 3-step windows
-    for (let i = 0; i < steps.length - 2; i++) {
-      const sub = steps.slice(i, i + 3).join("→");
-      patternCounts[sub] = (patternCounts[sub] || 0) + row.sessions;
-    }
-  }
+  // Each session's ordered subagent sequence counts once as a pattern, and so does
+  // every 2- and 3-step window of it. The ten most frequent patterns seen at least
+  // twice are returned; ties keep the order in which a walk would first meet them:
+  // every session's full sequence by session id, then session by session its
+  // 2-step windows and then its 3-step windows, left to right. SQLite does the
+  // counting, so only those ten rows reach JavaScript however varied the history.
+  //
+  // `steps` splits each sequence on '→' (as the pattern steps are split below),
+  // carrying the two previous steps so each row closes one 2-step and one 3-step
+  // window. The ORDER BY packs the walk position into one integer so MIN() finds a
+  // pattern's first occurrence: phase (0 full sequence, 1 window) above 32 bits of
+  // session rank, 2 bits of window width and 24 bits of step position. It stays out
+  // of the result columns because node:sqlite rejects integers above 2^53.
+  const top = db
+    .prepare(
+      `WITH RECURSIVE sequences AS (
+         SELECT ROW_NUMBER() OVER (ORDER BY session_id) as session_rank, sequence
+         FROM (
+           SELECT session_id, GROUP_CONCAT(subagent_type, '→') as sequence
+           FROM (
+             SELECT session_id, subagent_type
+             FROM agents
+             WHERE type = 'subagent' AND subagent_type IS NOT NULL${sf.clause}
+             ORDER BY session_id, started_at ASC
+           )
+           GROUP BY session_id
+           HAVING COUNT(*) >= 2
+         )
+       ),
+       steps(session_rank, position, step, previous, before_previous, rest) AS (
+         SELECT session_rank, -1, NULL, NULL, NULL, sequence || '→' FROM sequences
+         UNION ALL
+         SELECT session_rank, position + 1,
+                substr(rest, 1, instr(rest, '→') - 1), step, previous,
+                substr(rest, instr(rest, '→') + 1)
+         FROM steps
+         WHERE rest != ''
+       ),
+       occurrences(pattern, phase, session_rank, width, position) AS (
+         SELECT sequence, 0, session_rank, 0, 0 FROM sequences
+         UNION ALL
+         SELECT previous || '→' || step, 1, session_rank, 2, position - 1
+         FROM steps WHERE position >= 1
+         UNION ALL
+         SELECT before_previous || '→' || previous || '→' || step, 1, session_rank, 3, position - 2
+         FROM steps WHERE position >= 2
+       )
+       SELECT pattern, COUNT(*) as count
+       FROM occurrences
+       GROUP BY pattern
+       HAVING count >= 2
+       ORDER BY count DESC,
+         MIN(((phase * 4294967296 + session_rank) * 4 + width) * 16777216 + position)
+       LIMIT 10`
+    )
+    .all(...sf.params);
 
-  // Deduplicate: keep only patterns where the full sequence count >= 2-step count
-  // Sort by frequency, take top 10
-  const sorted = Object.entries(patternCounts)
-    .filter(([, count]) => count >= 2)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10)
-    .map(([pattern, count]) => ({
-      steps: pattern.split("→"),
-      count,
-      percentage: totalSessions > 0 ? +((count / totalSessions) * 100).toFixed(1) : 0,
-    }));
+  const patterns = top.map(({ pattern, count }) => ({
+    steps: pattern.split("→"),
+    count,
+    percentage: totalSessions > 0 ? +((count / totalSessions) * 100).toFixed(1) : 0,
+  }));
 
   // Also track solo sessions (no subagents)
   const soloCount = db
@@ -436,7 +446,7 @@ function getWorkflowPatterns(db, statusFilter) {
     .get(...ss.params).c;
 
   return {
-    patterns: sorted,
+    patterns,
     soloSessionCount: soloCount,
     soloPercentage: totalSessions > 0 ? +((soloCount / totalSessions) * 100).toFixed(1) : 0,
   };

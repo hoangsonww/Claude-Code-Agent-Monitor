@@ -1,7 +1,8 @@
 /**
  * @file The analytics and workflow aggregates run on the read-only worker, whose heap is capped.
  * Their memory there must not grow with the number of sessions: a 50,000-session history, each
- * session with usage, subagents and a compaction, still builds both bundles.
+ * session with usage, tool events, a compaction and its own sequence of subagents, still builds
+ * both bundles.
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
@@ -17,7 +18,11 @@ process.env.DASHBOARD_DB_PATH = path.join(ROOT, "dashboard.db");
 const { db, readAnalyticsAggregate, readWorkflowAggregate } = require("../db");
 
 const SESSIONS = 50000;
-const SUBAGENT_TYPES = ["Explore", "Plan", "general-purpose", "code-reviewer"];
+// Each session runs one subagent per digit of its index, so every session has a different
+// sequence and the pattern counts cannot collapse to a few distinct sequences. Plugin agents
+// carry the plugin's name, which makes each sequence a few hundred bytes.
+const SUBAGENT_TYPES = Array.from({ length: 10 }, (_, d) => `example-plugin:subagent-type-${d}`);
+const SEQUENCE_DIGITS = 6;
 
 before(() => {
   const insertSession = db.prepare(
@@ -31,6 +36,9 @@ before(() => {
   const insertUsage = db.prepare(
     "INSERT INTO token_usage (session_id, model, input_tokens, output_tokens) VALUES (?, ?, ?, ?)"
   );
+  const insertEvent = db.prepare(
+    "INSERT INTO events (session_id, event_type, tool_name, created_at) VALUES (?, ?, ?, ?)"
+  );
   const now = Date.now();
   db.transaction(() => {
     for (let i = 0; i < SESSIONS; i++) {
@@ -39,26 +47,25 @@ before(() => {
       const at = (minutes) => new Date(start.getTime() + minutes * 60000).toISOString();
       insertSession.run(id, `Session ${i}`, at(0), at(30));
       insertAgent.run(`${id}-main`, id, "Main", "main", null, at(0), at(30), null);
-      insertAgent.run(
-        `${id}-a`,
-        id,
-        "A",
-        "subagent",
-        SUBAGENT_TYPES[i % 4],
-        at(1),
-        at(5),
-        `${id}-main`
-      );
-      insertAgent.run(
-        `${id}-b`,
-        id,
-        "B",
-        "subagent",
-        SUBAGENT_TYPES[(i + 1) % 4],
-        at(6),
-        at(9),
-        `${id}-main`
-      );
+      const digits = String(i).padStart(SEQUENCE_DIGITS, "0");
+      for (let d = 0; d < SEQUENCE_DIGITS; d++) {
+        const type = SUBAGENT_TYPES[Number(digits[d])];
+        insertAgent.run(
+          `${id}-s${d}`,
+          id,
+          type,
+          "subagent",
+          type,
+          at(1 + d),
+          at(2 + d),
+          `${id}-main`
+        );
+      }
+      // Read, a non-tool event, Edit, Read: one Read→Edit and one Edit→Read transition.
+      insertEvent.run(id, "PreToolUse", "Read", at(1));
+      insertEvent.run(id, "Notification", null, at(2));
+      insertEvent.run(id, "PreToolUse", "Edit", at(3));
+      insertEvent.run(id, "PreToolUse", "Read", at(4));
       insertAgent.run(
         `${id}-c`,
         id,
@@ -98,6 +105,15 @@ describe("read-only aggregates at scale", { timeout: 120000 }, () => {
     assert.equal(bundle.compaction.perSession.length, 50);
     assert.equal(bundle.stats.avgDurationSec, 1800);
     assert.equal(bundle.stats.avgDepth, 1);
-    assert.ok(bundle.patterns.patterns.length > 0);
+    assert.equal(bundle.patterns.patterns.length, 10);
+    const transitions = bundle.toolFlow.transitions.map(({ source, target, value }) => ({
+      source,
+      target,
+      value,
+    }));
+    assert.deepEqual(transitions, [
+      { source: "Edit", target: "Read", value: SESSIONS },
+      { source: "Read", target: "Edit", value: SESSIONS },
+    ]);
   });
 });

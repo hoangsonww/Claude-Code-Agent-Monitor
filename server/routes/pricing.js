@@ -15,6 +15,7 @@ const {
   CODE_EXEC_PER_HOUR,
   CODE_EXEC_FREE_HOURS,
   estimateCodeExecHours,
+  pricedWithClaudeRates,
   DATA_RESIDENCY_US_MULTIPLIER,
   BATCH_DISCOUNT_MULTIPLIER,
 } = require("../lib/pricing-constants");
@@ -388,9 +389,7 @@ function calculateProviderCost(
   cursorPricingRules = [],
   asOf
 ) {
-  const claudeRows = tokenRows.filter(
-    (row) => row.provider !== "codex" && row.provider !== "cursor"
-  );
+  const claudeRows = tokenRows.filter((row) => pricedWithClaudeRates(row.provider));
   const codexRows = tokenRows.filter((row) => row.provider === "codex");
   const cursorRows = tokenRows.filter((row) => row.provider === "cursor");
   const claude = calculateCost(claudeRows, claudePricingRules, asOf);

@@ -42,6 +42,15 @@ function estimateCodeExecHours(codeExecRequests, webSearchRequests, webFetchRequ
   return (codeExecRequests * CODE_EXEC_MIN_MINUTES) / 60;
 }
 
+/**
+ * Whether a token_usage row's provider is priced with the Claude rate card (and its
+ * 5m/1h cache-write split, server-tool surcharges and code-execution estimate).
+ * Codex and Cursor rows have their own rate cards.
+ */
+function pricedWithClaudeRates(provider) {
+  return provider !== "codex" && provider !== "cursor";
+}
+
 module.exports = {
   CACHE_READ_MULTIPLIER,
   CACHE_WRITE_5M_MULTIPLIER,
@@ -54,4 +63,5 @@ module.exports = {
   CODE_EXEC_MIN_MINUTES,
   CODE_EXEC_FREE_HOURS,
   estimateCodeExecHours,
+  pricedWithClaudeRates,
 };
