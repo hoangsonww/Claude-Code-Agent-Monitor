@@ -10,6 +10,7 @@ GitHub Actions workflows for this repository.
 | `file-headers.yml`    | pull request and explicit dispatch                          | Runs `.claude/skills/file-headers/scripts/check-headers-pr.sh` so every touched source file carries the required authorship header. The manual path accepts exact base and head SHAs for token-created release PRs. |
 | `triage.yml`          | issues, `pull_request_target`, manual                       | Reconciles `size/*`, `area/*`, `type/*`, `priority/*`, and review-signal labels using `.github/scripts/label-rules.js`; assigns authors; adds items to the project board. Hand-applied labels are never removed. |
 | `cla.yml`             | issue comments, `pull_request_target`, and explicit dispatch | CLA Assistant signature check for contributors. The manual release path verifies the bot-authored PR, coordinator trailer, and signed `hoangsonww` record. |
+| `factorium-audit.yml` | weekly schedule and explicit dispatch                       | Builds the [Factorium](https://factorium.network) publisher from one pinned commit, then publishes this repository's dependency audit as a signed, publicly verifiable attestation so the result can be reused instead of recomputed. Optional `FACTORIUM_PUBLISHER_CREDS` secret; read-only permissions; deleting the file removes the integration. |
 
 ## Related files
 
