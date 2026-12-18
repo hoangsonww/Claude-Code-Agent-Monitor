@@ -256,7 +256,7 @@ classDiagram
         +string updated_at
         +string last_activity "latest durable event; lifecycle fallback"
         +string awaiting_input_since "null unless Waiting"
-        +string awaiting_reason "notification|stop|session_start|interrupted; null unless Waiting"
+        +string awaiting_reason "notification|question|stop|session_start|interrupted; null unless Waiting"
         +number cost
         +number agent_count
     }

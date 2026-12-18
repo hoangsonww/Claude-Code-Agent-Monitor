@@ -23,6 +23,7 @@ const { ingestWorkflowsForSession } = require("../lib/workflow-ingest");
 // Required as a module object (not destructured) so tests can swap
 // `liveness.probeLiveCwds` and the watchdog picks the stub up at call time.
 const liveness = require("../lib/session-liveness");
+const { stopAwaitingReason } = require("../lib/stop-question");
 const { getRemotePushToken, extractHeaderOnlyToken, tokensMatch } = require("../lib/security");
 const { REMOTE_PROVIDERS, assertProvider } = require("../lib/remote-sync");
 const { normalizeSpeed, normalizeGeo, normalizeTier } = require("../lib/token-usage");
@@ -215,8 +216,9 @@ function clearAwaitingInputRespectingActor(
 ) {
   if (subagentIsActor) {
     const sess = stmts.getSession.get(sessionId);
-    if (sess && sess.awaiting_reason === "notification") {
-      // Main is blocked on the user; a subagent tool event must not clear it.
+    if (sess && (sess.awaiting_reason === "notification" || sess.awaiting_reason === "question")) {
+      // Main is blocked on the user (a prompt, or a question it asked at the
+      // end of its turn); a subagent tool event must not clear it.
       return;
     }
   }
@@ -823,9 +825,12 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
         }
         // Stamp the waiting flag in the same DB pass as the status update so
         // the post-write read returns a consistent (waiting, awaiting=set)
-        // row.
-        stmts.setSessionAwaitingInput.run(now, "stop", sessionId);
-        if (mainAgentId) stmts.setAgentAwaitingInput.run(now, "stop", mainAgentId);
+        // row. A turn that ended by asking the user something (closing
+        // question card, or a final line that is a question) is recorded as
+        // "question" so it surfaces as needing a reply, not as idle.
+        const stopReason = stopAwaitingReason(data);
+        stmts.setSessionAwaitingInput.run(now, stopReason, sessionId);
+        if (mainAgentId) stmts.setAgentAwaitingInput.run(now, stopReason, mainAgentId);
       }
 
       // Now broadcast — single agent_updated reflecting the final state.

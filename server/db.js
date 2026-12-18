@@ -1249,7 +1249,8 @@ try {
 
 // Migrate: add `awaiting_reason` columns to sessions and agents. Explains WHY
 // a row is awaiting input alongside the `awaiting_input_since` timestamp:
-// 'notification' (Claude asked the user something), 'stop' (turn completed),
+// 'notification' (permission prompt / input request), 'question' (turn ended
+// by asking the user something), 'stop' (turn completed, nothing pending),
 // 'session_start' (new/resumed session waiting for the first prompt), or
 // 'interrupted' (watchdog/Esc recovery). Set wherever awaiting_input_since is
 // set, cleared (NULL) wherever it is cleared.
@@ -1986,8 +1987,8 @@ const stmts = {
   // Awaiting-input state. Stamping awaiting_input_since marks the row as
   // "waiting" for user attention without touching the underlying status
   // enum (kept stable for legacy CHECK constraints and aggregations).
-  // awaiting_reason records WHY ('notification' | 'stop' | 'session_start' |
-  // 'interrupted'), and is cleared back to NULL alongside the timestamp.
+  // awaiting_reason records WHY ('notification' | 'question' | 'stop' |
+  // 'session_start' | 'interrupted'), and is cleared back to NULL alongside the timestamp.
   setSessionAwaitingInput: db.prepare(
     "UPDATE sessions SET awaiting_input_since = ?, awaiting_reason = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
   ),

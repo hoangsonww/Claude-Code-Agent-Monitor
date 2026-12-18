@@ -51,6 +51,10 @@
       "label": "Necesita entrada",
       "desc": "Bloqueado por un aviso de permiso o una solicitud de entrada — {{provider}} no puede continuar hasta que respondas."
     },
+    "question": {
+      "label": "Te preguntó",
+      "desc": "{{provider}} terminó su turno haciéndote una pregunta; tu respuesta es el siguiente paso."
+    },
     "stop": {
       "label": "Turno terminado",
       "desc": "{{provider}} terminó su respuesta; la sesión está inactiva hasta que envíes la siguiente instrucción."
