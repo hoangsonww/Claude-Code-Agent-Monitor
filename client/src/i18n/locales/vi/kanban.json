@@ -31,7 +31,7 @@
     "agent": {
       "working": "Agent đang xử lý công việc ngay lúc này.\n\nAgent sẽ trở lại trạng thái Chờ khi lượt này kết thúc.",
       "needs_input": "Agent đang chờ bạn: bị chặn bởi lời nhắc cấp quyền hoặc yêu cầu nhập, hoặc đã kết thúc lượt bằng một câu hỏi cho bạn.\n\nAgent sẽ làm việc lại ngay khi bạn trả lời.",
-      "waiting": "Agent đã kết thúc lượt và đang rảnh cho đến khi phiên tiếp tục.\n\nAgent bị chặn bởi lời nhắc cấp quyền hoặc kết thúc bằng câu hỏi cho bạn được liệt kê ở cột Cần phản hồi.",
+      "waiting": "Agent đang rảnh: đã kết thúc lượt, vừa khởi động hoặc bị ngắt, và chờ phiên tiếp tục.\n\nAgent bị chặn bởi lời nhắc cấp quyền hoặc kết thúc bằng câu hỏi cho bạn được liệt kê ở cột Cần phản hồi.",
       "completed": "Agent đã kết thúc hoàn toàn cho phiên này.\n\nKhông còn hoạt động nào được ghi nhận cho Agent này.",
       "error": "Agent đã ghi nhận lỗi và sẽ không tiếp tục cho đến khi phiên được tiếp tục hoặc thử lại."
     },

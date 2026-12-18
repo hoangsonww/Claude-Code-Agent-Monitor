@@ -31,7 +31,7 @@
     "agent": {
       "working": "Agent is actively processing work right now.\n\nIt moves back to Waiting when this turn ends.",
       "needs_input": "Agent is blocked on you: a permission prompt or input request, or its turn ended by asking you a question.\n\nIt returns to work as soon as you answer.",
-      "waiting": "Agent finished its turn and is idle until the session continues.\n\nAgents blocked on a permission prompt, or that ended by asking you a question, are listed under Needs input instead.",
+      "waiting": "Agent is idle: it finished its turn, just started, or was interrupted, and waits for the session to continue.\n\nAgents blocked on a permission prompt, or that ended by asking you a question, are listed under Needs input instead.",
       "completed": "Agent has fully ended for this session.\n\nNo further activity will be recorded against this agent.",
       "error": "Agent recorded an error and will not continue until the session is resumed or retried."
     },

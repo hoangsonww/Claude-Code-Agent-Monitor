@@ -17,38 +17,85 @@ const TAIL_BYTES = 512 * 1024;
  *  (markdown emphasis, code ticks, closing quotes or brackets). */
 const TRAILING_DECORATION = /[\s*_`'")\]}»”’]+$/u;
 
+/** A fence line: up to three spaces of indent, then 3+ backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
 /**
- * True when the last non-empty line of the message ends with a question mark.
- * Fenced code blocks are skipped so a "?" inside code does not count.
+ * True when the last non-empty prose line of the message (outside fenced code
+ * blocks) ends with a question mark. Fences follow CommonMark: a block closes
+ * only on a fence of the same character, at least as long as its opener, with
+ * nothing but whitespace after it; an unclosed block runs to the end. Prose
+ * before a trailing code block is kept, so "Proceed?" followed by a snippet
+ * still counts as a question.
  *
  * @param {unknown} message - The turn's final assistant text (`last_assistant_message`).
  * @returns {boolean}
  */
 function endsWithQuestion(message) {
   if (typeof message !== "string" || !message.trim()) return false;
-  const lines = message.split(/\r?\n/);
-  let inFence = false;
+  let fence = null; // { char, length } of the open fence, or null outside code
   let last = "";
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (/^(```|~~~)/.test(line)) {
-      inFence = !inFence;
-      last = "";
+  for (const raw of message.split(/\r?\n/)) {
+    const match = FENCE.exec(raw);
+    if (fence) {
+      if (
+        match &&
+        match[1][0] === fence.char &&
+        match[1].length >= fence.length &&
+        !match[2].trim()
+      ) {
+        fence = null;
+      }
       continue;
     }
-    if (!inFence && line) last = line;
+    if (match && !(match[1][0] === "`" && match[2].includes("`"))) {
+      fence = { char: match[1][0], length: match[1].length };
+      continue;
+    }
+    const line = raw.trim();
+    if (line) last = line;
   }
   const stripped = last.replace(TRAILING_DECORATION, "");
   return stripped.endsWith("?") || stripped.endsWith("？");
 }
 
-/** True for a transcript `user` entry that is a real prompt, not a tool result. */
+/** Text of a transcript entry's message, for classifying injected entries. */
+function leadingText(content) {
+  const text =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? (content.find((part) => part && part.type === "text") || {}).text || ""
+        : "";
+  return text.replace(/^\s+/, "");
+}
+
+/**
+ * True for a transcript entry that is a real human prompt, which starts a new
+ * turn: a `user` entry that is not a tool result or a harness injection
+ * (`isMeta`, task notifications, system-notification banners - the same rules
+ * as the transcript viewer's sender classifier), or a prompt the user typed
+ * while Claude was mid-turn (`attachment` of type `queued_command` with a human
+ * origin, which has no `user` entry of its own).
+ */
 function isUserPrompt(entry) {
-  if (!entry || entry.type !== "user") return false;
+  if (!entry) return false;
+  if (entry.type === "attachment") {
+    const att = entry.attachment;
+    return !!att && att.type === "queued_command" && att.origin?.kind === "human";
+  }
+  if (entry.type !== "user") return false;
+  if (entry.isMeta === true || entry.toolUseResult !== undefined) return false;
   const content = entry.message?.content;
-  if (typeof content === "string") return true;
-  if (!Array.isArray(content)) return false;
-  return !content.some((part) => part && part.type === "tool_result");
+  if (Array.isArray(content) && content.some((part) => part && part.type === "tool_result")) {
+    return false;
+  }
+  if (typeof content !== "string" && !Array.isArray(content)) return false;
+  const lead = leadingText(content);
+  if (lead.startsWith("<task-notification") || lead.startsWith("[SYSTEM NOTIFICATION")) {
+    return false;
+  }
+  return true;
 }
 
 /** The `ask` of a closing question card in this assistant entry, if any. */

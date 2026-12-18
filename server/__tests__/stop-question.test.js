@@ -103,6 +103,19 @@ describe("endsWithQuestion", () => {
   it("ignores a question mark inside a trailing code block", () => {
     assert.equal(endsWithQuestion("Run this:\n\n```\nfoo --help?\n```"), false);
   });
+
+  it("keeps a question that comes before a trailing code block", () => {
+    assert.equal(endsWithQuestion("Proceed?\n```\nx = 1\n```"), true);
+  });
+
+  it("closes a fence only on a matching, long-enough marker", () => {
+    // A shorter ``` does not close a ```` block, so "example?" is still code.
+    assert.equal(endsWithQuestion("````\n```\nexample?"), false);
+    // A ~~~ fence is not closed by backticks.
+    assert.equal(endsWithQuestion("Done.\n~~~\n```\nwhy?\n"), false);
+    // A longer closer is fine; prose after it counts.
+    assert.equal(endsWithQuestion("```\ncode\n`````\nShip it?"), true);
+  });
 });
 
 describe("turnEndedWithAsk", () => {
@@ -126,6 +139,36 @@ describe("turnEndedWithAsk", () => {
     assert.equal(turnEndedWithAsk(earlier), false);
     const noAsk = transcript("noask", [prompt("go"), wrapUp({ recap: "Done." }), text("Done.")]);
     assert.equal(turnEndedWithAsk(noAsk), false);
+  });
+
+  it("treats a prompt queued mid-turn as the start of a new turn", () => {
+    const file = transcript("queued", [
+      prompt("first"),
+      wrapUp({ ask: "Old question?" }),
+      {
+        type: "attachment",
+        attachment: { type: "queued_command", prompt: "do both", origin: { kind: "human" } },
+      },
+      text("All done."),
+    ]);
+    assert.equal(turnEndedWithAsk(file), false);
+  });
+
+  it("does not treat injected user entries as a new turn", () => {
+    const file = transcript("injected", [
+      prompt("check"),
+      wrapUp({ ask: "Do both?" }),
+      toolResult(),
+      { type: "user", isMeta: true, message: { role: "user", content: "caveat" } },
+      prompt("<task-notification><task-id>b1</task-id></task-notification>"),
+      prompt("[SYSTEM NOTIFICATION - NOT USER INPUT] task finished"),
+      {
+        type: "attachment",
+        attachment: { type: "queued_command", prompt: "x", origin: { kind: "system" } },
+      },
+      text("The tab is still open."),
+    ]);
+    assert.equal(turnEndedWithAsk(file), true);
   });
 
   it("is false for a missing or unreadable transcript", () => {

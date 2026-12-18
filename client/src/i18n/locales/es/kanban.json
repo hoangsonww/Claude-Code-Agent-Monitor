@@ -31,7 +31,7 @@
     "agent": {
       "working": "El agente está procesando trabajo activamente ahora mismo.\n\nVolverá a Esperando cuando termine este turno.",
       "needs_input": "El agente está esperándote: un aviso de permiso o una solicitud de entrada, o terminó su turno haciéndote una pregunta.\n\nVolverá a trabajar en cuanto respondas.",
-      "waiting": "El agente terminó su turno y está inactivo hasta que continúe la sesión.\n\nLos agentes bloqueados por un aviso de permiso, o que terminaron con una pregunta para ti, aparecen en Necesita entrada.",
+      "waiting": "El agente está inactivo: terminó su turno, acaba de comenzar o fue interrumpido, y espera a que continúe la sesión.\n\nLos agentes bloqueados por un aviso de permiso, o que terminaron con una pregunta para ti, aparecen en Necesita entrada.",
       "completed": "El agente ha terminado completamente para esta sesión.\n\nNo se registrará más actividad para este agente.",
       "error": "El agente registró un error y no continuará hasta que la sesión se reanude o se vuelva a intentar."
     },
