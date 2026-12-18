@@ -199,7 +199,13 @@
 
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { BellRing, MessageSquareReply, Terminal, OctagonPause } from "lucide-react";
+import {
+  BellRing,
+  MessageCircleQuestion,
+  MessageSquareReply,
+  Terminal,
+  OctagonPause,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { STATUS_CONFIG, SESSION_STATUS_CONFIG, AWAITING_REASON_CONFIG } from "../lib/types";
 import type { EffectiveAgentStatus, EffectiveSessionStatus, AwaitingReason } from "../lib/types";
@@ -211,6 +217,7 @@ import { Tip } from "./Tip";
  *  same icon per reason as the badges. */
 export const REASON_ICONS: Record<AwaitingReason, LucideIcon> = {
   notification: BellRing, // blocked on a permission/input prompt - ring the bell
+  question: MessageCircleQuestion, // turn ended by asking the user something
   stop: MessageSquareReply, // agent replied; your reply is the next move
   session_start: Terminal, // fresh CLI sitting at an empty prompt
   interrupted: OctagonPause, // turn cut short (Esc / recovered hook)

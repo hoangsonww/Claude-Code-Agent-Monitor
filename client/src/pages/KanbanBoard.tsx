@@ -3,8 +3,9 @@
  * @description Kanban-style board with two views: agents grouped by their
  * AgentStatus (working/waiting/completed/error) or sessions grouped
  * by their SessionStatus (active/completed/error/abandoned). On both boards a
- * "Needs input" lane holds rows blocked on a permission prompt or input request
- * (awaiting_reason "notification"), split out of Waiting. The view toggle
+ * "Needs input" lane holds rows blocked on the user - a permission prompt or
+ * input request (awaiting_reason "notification") or a turn that ended by
+ * asking a question ("question") - split out of Waiting. The view toggle
  * is persisted in localStorage so the user's choice survives reloads. Each
  * column paginates client-side at COLUMN_PAGE_SIZE.
  * @author Son Nguyen <hoangson091104@gmail.com>
@@ -21,10 +22,11 @@
  * **Responsibility:**
  * Kanban-style board with two views: agents grouped by their AgentStatus
  * (working/waiting/completed/error) or sessions grouped by their SessionStatus
- * (active/completed/error/abandoned). On both boards a "Needs input" lane holds rows blocked on a
- * permission prompt or input request (awaiting_reason "notification"), split out of Waiting. The
- * view toggle is persisted in localStorage so the user's choice survives reloads. Each column
- * paginates client-side at COLUMN_PAGE_SIZE.
+ * (active/completed/error/abandoned). On both boards a "Needs input" lane holds rows blocked on the
+ * user - a permission prompt or input request (awaiting_reason "notification") or a turn that ended
+ * by asking a question ("question") - split out of Waiting. The view toggle is persisted in
+ * localStorage so the user's choice survives reloads. Each column paginates client-side at
+ * COLUMN_PAGE_SIZE.
  *
  * ## Architectural boundary
  * - Route-level orchestration belongs here: load scoped data, subscribe to live updates, and
@@ -274,6 +276,7 @@ import {
 import type {
   Agent,
   AgentStatus,
+  AwaitingReason,
   EffectiveAgentStatus,
   EffectiveSessionStatus,
   Session,
@@ -293,7 +296,8 @@ const AGENT_FETCH_STATUSES: AgentStatus[] = ["working", "waiting", "completed", 
 
 /**
  * Board-only lane for rows genuinely blocked on the human: `awaiting_reason`
- * is `"notification"` (a permission prompt or an explicit input request).
+ * is `"notification"` (a permission prompt or an explicit input request) or
+ * `"question"` (the turn ended by asking the user something).
  * Split out of "waiting" so it is not buried among sessions that merely
  * finished a turn (`stop`), just started (`session_start`), or were
  * interrupted. Not a persisted status: it exists only on this board.
@@ -483,11 +487,13 @@ export function KanbanBoard() {
   // Bucket by effective status: agents with status "waiting" OR those with
   // awaiting_input_since set go into the "waiting" column. Other columns
   // exclude agents that belong in "waiting".
-  // Rows whose awaiting_reason is "notification" (permission prompt / input
-  // request) are pulled out of "waiting" into the needs-input lane.
+  // Rows blocked on the human - awaiting_reason "notification" (permission
+  // prompt / input request) or "question" (the turn ended by asking the user
+  // something) - are pulled out of "waiting" into the needs-input lane.
   const isEffectivelyWaiting = (a: Agent) => a.status === "waiting" || isAgentAwaitingInput(a);
-  const agentNeedsInput = (a: Agent) => agentAwaitingReason(a) === "notification";
-  const sessionNeedsInput = (s: Session) => sessionAwaitingReason(s) === "notification";
+  const needsInputReason = (r: AwaitingReason | null) => r === "notification" || r === "question";
+  const agentNeedsInput = (a: Agent) => needsInputReason(agentAwaitingReason(a));
+  const sessionNeedsInput = (s: Session) => needsInputReason(sessionAwaitingReason(s));
 
   const groupedAgents = AGENT_COLUMNS.reduce(
     (acc, status) => {

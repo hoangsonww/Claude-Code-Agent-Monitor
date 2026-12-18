@@ -2,7 +2,8 @@
  * @file KanbanBoard.needsInput.test.tsx
  * @description Verifies the Kanban board splits rows that are genuinely blocked
  * on the human (awaiting_reason "notification": a permission prompt or input
- * request) into the "Needs input" lane, while rows that merely finished a turn,
+ * request, or "question": the turn ended by asking the user something) into
+ * the "Needs input" lane, while rows that merely finished a turn,
  * just started, or were interrupted stay in "Waiting".
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -88,12 +89,13 @@ describe("KanbanBoard needs-input lane", () => {
     listAgents.mockReset();
   });
 
-  it("puts only notification-blocked sessions in Needs input", async () => {
+  it("puts only sessions blocked on the user in Needs input", async () => {
     const rows = [
       session("s1", "Blocked on permission", "notification"),
       session("s2", "Turn finished", "stop"),
       session("s3", "Just started", "session_start"),
       session("s4", "Working away", null),
+      session("s5", "Ended with a question", "question"),
     ];
     listSessions.mockImplementation(async ({ status }: { status: string }) => ({
       sessions: status === "active" ? rows : [],
@@ -114,6 +116,7 @@ describe("KanbanBoard needs-input lane", () => {
     const waiting = column("Waiting");
     const active = column("Active");
     expect(within(needs).getByText("Blocked on permission")).toBeInTheDocument();
+    expect(within(needs).getByText("Ended with a question")).toBeInTheDocument();
     expect(within(needs).queryByText("Turn finished")).not.toBeInTheDocument();
     expect(within(waiting).getByText("Turn finished")).toBeInTheDocument();
     expect(within(waiting).getByText("Just started")).toBeInTheDocument();

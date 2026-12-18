@@ -51,6 +51,10 @@
       "label": "Needs input",
       "desc": "Blocked on a permission prompt or an input request — {{provider}} can't continue until you respond."
     },
+    "question": {
+      "label": "Asked you",
+      "desc": "{{provider}} finished its turn by asking you a question — your answer is the next move."
+    },
     "stop": {
       "label": "Turn done",
       "desc": "{{provider}} finished its reply; the session is idle until you send the next prompt."

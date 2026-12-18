@@ -195,7 +195,7 @@ CREATE TABLE sessions (
     card_prompt_preview TEXT,                                        -- newest two distinct human prompts
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     awaiting_input_since TEXT,                                        -- NULL unless Waiting
-    awaiting_reason TEXT,                                             -- notification|stop|session_start|interrupted, or NULL
+    awaiting_reason TEXT,                                             -- notification|question|stop|session_start|interrupted, or NULL
     transcript_path TEXT,                                             -- absolute path to JSONL transcript
     source TEXT NOT NULL DEFAULT 'local'                              -- data source: 'local' or a remote_sources.id
 );
@@ -272,7 +272,7 @@ CREATE TABLE agents (
     metadata TEXT,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     awaiting_input_since TEXT,                                        -- main-agent waiting flag
-    awaiting_reason TEXT,                                             -- notification|stop|session_start|interrupted, or NULL
+    awaiting_reason TEXT,                                             -- notification|question|stop|session_start|interrupted, or NULL
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
     FOREIGN KEY (parent_agent_id) REFERENCES agents(id) ON DELETE SET NULL
 );

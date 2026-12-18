@@ -409,10 +409,10 @@ function createOpenApiSpec() {
             },
             awaiting_reason: {
               type: "string",
-              enum: ["notification", "stop", "session_start", "interrupted"],
+              enum: ["notification", "question", "stop", "session_start", "interrupted"],
               nullable: true,
               description:
-                "Why the session is awaiting input: 'notification' (Claude asked the user something), 'stop' (turn completed, waiting for the next prompt), 'session_start' (new/resumed session waiting for the first prompt), or 'interrupted' (watchdog/Esc recovery). Null when not waiting; cleared alongside awaiting_input_since.",
+                "Why the session is awaiting input: 'notification' (permission prompt or input request), 'question' (turn ended by asking the user something), 'stop' (turn completed, waiting for the next prompt), 'session_start' (new/resumed session waiting for the first prompt), or 'interrupted' (watchdog/Esc recovery). Null when not waiting; cleared alongside awaiting_input_since.",
             },
             todo_summary: {
               allOf: [{ $ref: "#/components/schemas/SessionTodoSummary" }],
@@ -468,10 +468,10 @@ function createOpenApiSpec() {
             },
             awaiting_reason: {
               type: "string",
-              enum: ["notification", "stop", "session_start", "interrupted"],
+              enum: ["notification", "question", "stop", "session_start", "interrupted"],
               nullable: true,
               description:
-                "Why this agent is awaiting input: 'notification' (Claude asked the user something), 'stop' (turn completed, waiting for the next prompt), 'session_start' (new/resumed session waiting for the first prompt), or 'interrupted' (watchdog/Esc recovery). Null when not waiting; cleared alongside awaiting_input_since.",
+                "Why this agent is awaiting input: 'notification' (permission prompt or input request), 'question' (turn ended by asking the user something), 'stop' (turn completed, waiting for the next prompt), 'session_start' (new/resumed session waiting for the first prompt), or 'interrupted' (watchdog/Esc recovery). Null when not waiting; cleared alongside awaiting_input_since.",
             },
           },
         },

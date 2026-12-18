@@ -51,6 +51,10 @@
       "label": "Cần phản hồi",
       "desc": "Đang bị chặn bởi lời nhắc cấp quyền hoặc yêu cầu nhập — {{provider}} không thể tiếp tục cho đến khi bạn phản hồi."
     },
+    "question": {
+      "label": "Đã hỏi bạn",
+      "desc": "{{provider}} đã kết thúc lượt bằng một câu hỏi cho bạn — bước tiếp theo là câu trả lời của bạn."
+    },
     "stop": {
       "label": "Xong lượt",
       "desc": "{{provider}} đã trả lời xong; phiên sẽ chờ cho đến khi bạn gửi prompt tiếp theo."
