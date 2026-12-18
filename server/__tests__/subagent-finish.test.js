@@ -1,0 +1,255 @@
+/**
+ * @file Regression tests for issue #427: a subagent row stayed `working` for
+ * ever when no SubagentStop hook arrived for it.
+ *
+ * Real case: a foreground web-fetch subagent finished by calling
+ * SubagentHandback; the dashboard saw PreToolUse Agent and the handback's
+ * Pre/PostToolUse, but no SubagentStop. Its agent-<id>.meta.json said
+ * `"finished": true`. A later SubagentStop for an unrelated internal agent
+ * (no transcript, empty agent_type) then completed it via the "oldest working"
+ * fallback — the wrong row, by luck.
+ *
+ * These tests drive the real hook route and verify that:
+ *   1. PostToolUse SubagentHandback (with agent_id) completes exactly that
+ *      subagent, matched through its meta file's toolUseId.
+ *   2. The watchdog sweep completes a stuck row whose meta says finished,
+ *      with no hook at all, and leaves other working subagents alone.
+ *   3. The description fallback never completes a later re-run that reuses
+ *      the same description.
+ *   4. A SubagentStop for an agent this session has no meta for does not
+ *      complete an unrelated working subagent.
+ *
+ * @author Son Nguyen <hoangson091104@gmail.com>
+ */
+
+const { describe, it, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const http = require("http");
+
+const TEST_DB = path.join(os.tmpdir(), `subagent-finish-${Date.now()}-${process.pid}.db`);
+process.env.DASHBOARD_DB_PATH = TEST_DB;
+process.env.DASHBOARD_LIVENESS_PROBE = "0";
+
+const { createApp, startServer } = require("../index");
+const { db, stmts } = require("../db");
+const hooksRouter = require("../routes/hooks");
+
+const PROJECT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-finish-proj-"));
+
+let server;
+let BASE;
+
+function request(urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlPath, BASE);
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      },
+      (res) => {
+        let out = "";
+        res.on("data", (c) => (out += c));
+        res.on("end", () => resolve({ status: res.statusCode, body: out }));
+      }
+    );
+    req.on("error", reject);
+    req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+const hook = (hook_type, data) => request("/api/hooks/event", { hook_type, data });
+// Let the hook route's setImmediate follow-ups run.
+const settle = () => new Promise((r) => setTimeout(r, 50));
+
+function transcriptFor(sid) {
+  const p = path.join(PROJECT_DIR, `${sid}.jsonl`);
+  fs.writeFileSync(p, "");
+  return p;
+}
+
+function writeMeta(sid, claudeAgentId, meta) {
+  const dir = path.join(PROJECT_DIR, sid, "subagents");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `agent-${claudeAgentId}.meta.json`), JSON.stringify(meta));
+}
+
+function subagentsOf(sid) {
+  return db
+    .prepare("SELECT * FROM agents WHERE session_id = ? AND type = 'subagent' ORDER BY started_at")
+    .all(sid);
+}
+
+function byName(sid, name) {
+  const rows = subagentsOf(sid).filter((a) => a.name === name);
+  assert.equal(rows.length, 1, `expected exactly one subagent named ${name}`);
+  return rows[0];
+}
+
+async function startSession(sid) {
+  const transcript_path = transcriptFor(sid);
+  await hook("SessionStart", { session_id: sid, transcript_path });
+  await hook("UserPromptSubmit", { session_id: sid, transcript_path, prompt: "go" });
+  return transcript_path;
+}
+
+async function spawn(sid, transcript_path, { description, subagent_type, tool_use_id }) {
+  await hook("PreToolUse", {
+    session_id: sid,
+    transcript_path,
+    tool_name: "Agent",
+    tool_use_id,
+    tool_input: { description, subagent_type, prompt: `Do: ${description}` },
+  });
+}
+
+before(async () => {
+  server = await startServer(createApp(), 0);
+  BASE = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  if (server) server.close();
+  try {
+    fs.rmSync(PROJECT_DIR, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+  for (const suffix of ["", "-wal", "-shm"]) {
+    try {
+      fs.unlinkSync(TEST_DB + suffix);
+    } catch {
+      /* ignore — the db handle may still be open on Windows */
+    }
+  }
+});
+
+describe("issue #427: subagents complete without SubagentStop", () => {
+  it("PostToolUse SubagentHandback completes exactly the handing-back subagent", async () => {
+    const sid = "finish-handback";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, {
+      description: "Check Star Wars Episode II title dash",
+      subagent_type: "web-fetch",
+      tool_use_id: "toolu_star_wars",
+    });
+    await spawn(sid, tp, {
+      description: "Unrelated background reviewer",
+      subagent_type: "web-fetch",
+      tool_use_id: "toolu_other",
+    });
+    writeMeta(sid, "a97d14d186f5c05a4", {
+      agentType: "web-fetch",
+      description: "Check Star Wars Episode II title dash",
+      toolUseId: "toolu_star_wars",
+      requestShape: "foreground",
+    });
+
+    await hook("PostToolUse", {
+      session_id: sid,
+      transcript_path: tp,
+      tool_name: "SubagentHandback",
+      agent_id: "a97d14d186f5c05a4",
+      agent_type: "web-fetch",
+      tool_use_id: "toolu_handback",
+    });
+    await settle();
+
+    assert.equal(byName(sid, "Check Star Wars Episode II title dash").status, "completed");
+    assert.ok(byName(sid, "Check Star Wars Episode II title dash").ended_at);
+    assert.equal(byName(sid, "Unrelated background reviewer").status, "working");
+  });
+
+  it("the watchdog sweep completes an already-stuck row whose meta says finished", async () => {
+    const sid = "finish-sweep";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, {
+      description: "Stuck foreground fetch",
+      subagent_type: "web-fetch",
+      tool_use_id: "toolu_stuck",
+    });
+    await spawn(sid, tp, {
+      description: "Still running",
+      subagent_type: "web-fetch",
+      tool_use_id: "toolu_running",
+    });
+    // Both have meta files; only one has finished.
+    writeMeta(sid, "aaaa1111", {
+      description: "Stuck foreground fetch",
+      toolUseId: "toolu_stuck",
+      finished: true,
+    });
+    writeMeta(sid, "bbbb2222", { description: "Still running", toolUseId: "toolu_running" });
+
+    assert.equal(byName(sid, "Stuck foreground fetch").status, "working", "precondition");
+    await hooksRouter.watchdogCheck();
+
+    assert.equal(byName(sid, "Stuck foreground fetch").status, "completed");
+    assert.equal(byName(sid, "Still running").status, "working");
+  });
+
+  it("description fallback never completes a later re-run with the same description", async () => {
+    const sid = "finish-rerun";
+    const tp = await startSession(sid);
+    // Spawn events without tool_use_id force the description fallback.
+    await spawn(sid, tp, { description: "Retry me", subagent_type: "Explore" });
+    const first = byName(sid, "Retry me");
+    writeMeta(sid, "cccc3333", { description: "Retry me", finished: true });
+    await hooksRouter.watchdogCheck();
+    assert.equal(stmts.getAgent.get(first.id).status, "completed");
+
+    // A second run reuses the description and starts after the first meta was
+    // written. The first run's finished meta must not complete it.
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(path.join(PROJECT_DIR, sid, "subagents", "agent-cccc3333.meta.json"), past, past);
+    await spawn(sid, tp, { description: "Retry me", subagent_type: "Explore" });
+    const second = subagentsOf(sid).find((a) => a.name === "Retry me" && a.status === "working");
+    assert.ok(second, "precondition: re-run is working");
+    await hooksRouter.watchdogCheck();
+    assert.equal(stmts.getAgent.get(second.id).status, "working");
+  });
+
+  it("a SubagentStop for an agent with no meta does not complete an unrelated subagent", async () => {
+    const sid = "finish-stray-stop";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, {
+      description: "Long background job",
+      subagent_type: "general-purpose",
+      tool_use_id: "toolu_long",
+    });
+    writeMeta(sid, "dddd4444", { description: "Long background job", toolUseId: "toolu_long" });
+
+    // Internal agent: no transcript, no meta, empty agent_type.
+    await hook("SubagentStop", {
+      session_id: sid,
+      transcript_path: tp,
+      agent_id: "abd8c3b2fdaabfb15",
+      agent_type: "",
+    });
+    await settle();
+
+    assert.equal(byName(sid, "Long background job").status, "working");
+  });
+
+  it("a SubagentStop with agent_id completes its own row, not a heuristic pick", async () => {
+    const sid = "finish-own-stop";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, { description: "Older", subagent_type: "x", tool_use_id: "toolu_old" });
+    await spawn(sid, tp, { description: "Newer", subagent_type: "x", tool_use_id: "toolu_new" });
+    writeMeta(sid, "eeee5555", { description: "Older", toolUseId: "toolu_old" });
+    writeMeta(sid, "ffff6666", { description: "Newer", toolUseId: "toolu_new" });
+
+    await hook("SubagentStop", { session_id: sid, transcript_path: tp, agent_id: "eeee5555" });
+    await settle();
+
+    assert.equal(byName(sid, "Older").status, "completed");
+    assert.equal(byName(sid, "Newer").status, "working");
+  });
+});
