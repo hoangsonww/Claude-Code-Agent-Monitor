@@ -10,10 +10,11 @@
  * without one the row stayed `working` for ever.
  *
  * Matching is exact, never "oldest working": the meta's `toolUseId` is looked
- * up in the session's `PreToolUse Agent` event, which the hook route stored
- * under the subagent row's id. Only when that event is missing do we fall back
- * to the row whose name equals the meta's description, and only when exactly
- * one working row has that name and it started before the meta was written.
+ * up in the session's hook-created `PreToolUse Agent` events, which the hook
+ * route stored under the subagent row's id (imported JSONL events are skipped:
+ * they sit under the spawning agent). Only when no such event exists do we fall
+ * back to the meta's description, and only when exactly one subagent row of
+ * any status has that name and started before the meta was written.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -91,6 +92,39 @@ function listFinishedSubagentMetas(transcriptPath, sessionId) {
   return out;
 }
 
+// File mtimes can trail the DB clock by a few ms (coarse filesystem timestamp
+// granularity on Linux), so "started before the meta was written" allows slack.
+const META_MTIME_SLACK_MS = 2000;
+
+/**
+ * Map tool_use_id -> spawned agent row for every hook-created spawn in the
+ * session. Built once per sweep so resolving N metas costs one query, not N.
+ *
+ * Only live hook records count: the hook route stores the PreToolUse "Agent"
+ * event under the spawned row's id. The JSONL importer also writes
+ * PreToolUse "Agent" events (marked `imported: true`), but records a
+ * subagent's own nested Agent calls under the SPAWNING subagent, so they must
+ * never be read as the child's identity.
+ */
+function buildSpawnIndex(dbModule, sessionId) {
+  const rows = dbModule.db
+    .prepare(
+      `SELECT json_extract(e.data, '$.tool_use_id') AS spawn_tool_use_id, a.*
+         FROM events e JOIN agents a ON a.id = e.agent_id
+        WHERE e.session_id = ? AND e.event_type = 'PreToolUse' AND e.tool_name = 'Agent'
+          AND a.type = 'subagent' AND json_valid(e.data) = 1
+          AND json_extract(e.data, '$.imported') IS NULL
+          AND json_extract(e.data, '$.tool_use_id') IS NOT NULL`
+    )
+    .all(sessionId);
+  const index = new Map();
+  for (const r of rows) {
+    const { spawn_tool_use_id: key, ...row } = r;
+    if (typeof key === "string" && key && !index.has(key)) index.set(key, row);
+  }
+  return index;
+}
+
 /**
  * Resolve which agent row a subagent meta belongs to.
  *
@@ -99,40 +133,41 @@ function listFinishedSubagentMetas(transcriptPath, sessionId) {
  *   - identified=false, row=null: nothing in the DB can be tied to this meta.
  * Callers must check `row.status` themselves; an identified row that is already
  * completed means "nothing to do", never "go and complete some other row".
+ *
+ * `spawnIndex` (from buildSpawnIndex) is optional; pass it when resolving many
+ * metas for one session.
  */
-function resolveSubagentRow(dbModule, sessionId, metaInfo) {
+function resolveSubagentRow(dbModule, sessionId, metaInfo, spawnIndex) {
   const { db } = dbModule;
   const meta = metaInfo && metaInfo.meta;
   if (!meta) return { identified: false, row: null };
 
   if (typeof meta.toolUseId === "string" && meta.toolUseId) {
-    const row = db
-      .prepare(
-        `SELECT a.* FROM events e JOIN agents a ON a.id = e.agent_id
-          WHERE e.session_id = ? AND e.event_type = 'PreToolUse' AND e.tool_name = 'Agent'
-            AND a.type = 'subagent' AND json_valid(e.data) = 1
-            AND json_extract(e.data, '$.tool_use_id') = ?
-          LIMIT 1`
-      )
-      .get(sessionId, meta.toolUseId);
+    const index = spawnIndex || buildSpawnIndex(dbModule, sessionId);
+    const row = index.get(meta.toolUseId);
     if (row) return { identified: true, row };
   }
 
   // Fallback for a spawn whose PreToolUse event never reached us (or predates
-  // tool_use_id): the unique working row carrying the description as its name,
-  // started before this meta was last written (so a later re-run with the same
-  // description is never completed by an earlier run's meta).
+  // tool_use_id): the description names the row. Consider EVERY subagent row
+  // with that name (completed ones too) that started before this meta was
+  // written. Only when exactly one such row exists is the meta its own;
+  // otherwise it is ambiguous and nothing is completed. Counting completed
+  // rows keeps a finished run's meta from being reassigned to an overlapping
+  // run with the same description, and the start-time bound keeps it from a
+  // later re-run.
   const name = subagentDisplayName(meta.description);
   if (!name) return { identified: false, row: null };
   const candidates = db
-    .prepare(
-      `SELECT * FROM agents
-        WHERE session_id = ? AND type = 'subagent' AND status = 'working' AND name = ?`
-    )
+    .prepare(`SELECT * FROM agents WHERE session_id = ? AND type = 'subagent' AND name = ?`)
     .all(sessionId, name)
     .filter((a) => {
       const started = Date.parse(a.started_at || "");
-      return !Number.isFinite(started) || !metaInfo.mtimeMs || started <= metaInfo.mtimeMs;
+      return (
+        !Number.isFinite(started) ||
+        !metaInfo.mtimeMs ||
+        started <= metaInfo.mtimeMs + META_MTIME_SLACK_MS
+      );
     });
   if (candidates.length === 1) return { identified: true, row: candidates[0] };
   return { identified: false, row: null };
@@ -182,9 +217,12 @@ function completeFinishedSubagents(dbModule, sessionId, transcriptPath) {
     .get(sessionId);
   if (!working || working.n === 0) return [];
 
+  const metas = listFinishedSubagentMetas(transcriptPath, sessionId);
+  if (metas.length === 0) return [];
+  const spawnIndex = buildSpawnIndex(dbModule, sessionId);
   const completed = [];
-  for (const metaInfo of listFinishedSubagentMetas(transcriptPath, sessionId)) {
-    const { row } = resolveSubagentRow(dbModule, sessionId, metaInfo);
+  for (const metaInfo of metas) {
+    const { row } = resolveSubagentRow(dbModule, sessionId, metaInfo, spawnIndex);
     // ended_at = when Claude Code wrote "finished", not when we noticed it, so
     // a row healed hours later still shows its real duration.
     const endedAt = new Date(metaInfo.mtimeMs || Date.now()).toISOString();
@@ -232,6 +270,7 @@ module.exports = {
   sessionHasSubagentMetas,
   readSubagentMeta,
   listFinishedSubagentMetas,
+  buildSpawnIndex,
   resolveSubagentRow,
   completeSubagentRow,
   completeSubagentByClaudeId,

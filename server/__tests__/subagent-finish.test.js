@@ -216,6 +216,51 @@ describe("issue #427: subagents complete without SubagentStop", () => {
     assert.equal(stmts.getAgent.get(second.id).status, "working");
   });
 
+  it("description fallback never reassigns a finished run's meta to an overlapping run", async () => {
+    const sid = "finish-overlap";
+    const tp = await startSession(sid);
+    // Two overlapping runs share a description; neither spawn has a tool_use_id.
+    await spawn(sid, tp, { description: "Review", subagent_type: "Explore" });
+    await spawn(sid, tp, { description: "Review", subagent_type: "general-purpose" });
+    const [a, b] = subagentsOf(sid);
+    // A finishes: its SubagentStop matches by type, then its meta says finished.
+    await hook("SubagentStop", { session_id: sid, transcript_path: tp, agent_type: "Explore" });
+    await settle();
+    assert.equal(stmts.getAgent.get(a.id).status, "completed", "precondition");
+    writeMeta(sid, "abab0000", { description: "Review", finished: true });
+
+    await hooksRouter.watchdogCheck();
+    assert.equal(stmts.getAgent.get(b.id).status, "working");
+  });
+
+  it("an imported nested Agent call under a parent never identifies the child", async () => {
+    const sid = "finish-imported";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, {
+      description: "Parent orchestrator",
+      subagent_type: "general-purpose",
+      tool_use_id: "toolu_parent",
+    });
+    const parent = byName(sid, "Parent orchestrator");
+    // The JSONL importer records the parent's own Agent call (spawning a child
+    // whose spawn hook never arrived) under the PARENT's agent id.
+    db.prepare(
+      "INSERT INTO events (session_id, agent_id, event_type, tool_name, summary, data) VALUES (?, ?, 'PreToolUse', 'Agent', 'imported', ?)"
+    ).run(
+      sid,
+      parent.id,
+      JSON.stringify({ imported: true, source: "subagent_jsonl", tool_use_id: "toolu_child" })
+    );
+    writeMeta(sid, "c0c0c0c0", {
+      description: "Nested child",
+      toolUseId: "toolu_child",
+      finished: true,
+    });
+
+    await hooksRouter.watchdogCheck();
+    assert.equal(stmts.getAgent.get(parent.id).status, "working");
+  });
+
   it("a SubagentStop for an agent with no meta does not complete an unrelated subagent", async () => {
     const sid = "finish-stray-stop";
     const tp = await startSession(sid);
