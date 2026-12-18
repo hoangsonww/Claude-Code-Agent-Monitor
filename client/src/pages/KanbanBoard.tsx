@@ -2,7 +2,9 @@
  * @file KanbanBoard.tsx
  * @description Kanban-style board with two views: agents grouped by their
  * AgentStatus (working/waiting/completed/error) or sessions grouped
- * by their SessionStatus (active/completed/error/abandoned). The view toggle
+ * by their SessionStatus (active/completed/error/abandoned). On both boards a
+ * "Needs input" lane holds rows blocked on a permission prompt or input request
+ * (awaiting_reason "notification"), split out of Waiting. The view toggle
  * is persisted in localStorage so the user's choice survives reloads. Each
  * column paginates client-side at COLUMN_PAGE_SIZE.
  * @author Son Nguyen <hoangson091104@gmail.com>
@@ -19,8 +21,10 @@
  * **Responsibility:**
  * Kanban-style board with two views: agents grouped by their AgentStatus
  * (working/waiting/completed/error) or sessions grouped by their SessionStatus
- * (active/completed/error/abandoned). The view toggle is persisted in localStorage so the user's
- * choice survives reloads. Each column paginates client-side at COLUMN_PAGE_SIZE.
+ * (active/completed/error/abandoned). On both boards a "Needs input" lane holds rows blocked on a
+ * permission prompt or input request (awaiting_reason "notification"), split out of Waiting. The
+ * view toggle is persisted in localStorage so the user's choice survives reloads. Each column
+ * paginates client-side at COLUMN_PAGE_SIZE.
  *
  * ## Architectural boundary
  * - Route-level orchestration belongs here: load scoped data, subscribe to live updates, and
@@ -73,6 +77,8 @@
  *   test selection.
  * - `AGENT_FETCH_STATUSES` (variable) — top-level declaration that helps orient code review and
  *   focused test selection.
+ * - `AgentColumn` (type) — top-level declaration that helps orient code review and focused test
+ *   selection.
  * - `BOARD_VIEWS` (variable) — top-level declaration that helps orient code review and focused test
  *   selection.
  * - `BoardView` (type) — top-level declaration that helps orient code review and focused test
@@ -87,8 +93,14 @@
  *   test selection.
  * - `KanbanBoard` (function) — top-level declaration that helps orient code review and focused test
  *   selection.
+ * - `NEEDS_INPUT_COLUMN` (variable) — top-level declaration that helps orient code review and
+ *   focused test selection.
+ * - `NEEDS_INPUT_CONFIG` (variable) — top-level declaration that helps orient code review and
+ *   focused test selection.
  * - `SESSION_COLUMNS` (variable) — top-level declaration that helps orient code review and focused
  *   test selection.
+ * - `SessionColumn` (type) — top-level declaration that helps orient code review and focused test
+ *   selection.
  * - `VIEW_STORAGE_KEY` (variable) — top-level declaration that helps orient code review and focused
  *   test selection.
  * - `ViewToggle` (function) — top-level declaration that helps orient code review and focused test
@@ -254,8 +266,10 @@ import { CardSkeleton } from "../components/Skeleton";
 import {
   STATUS_CONFIG,
   SESSION_STATUS_CONFIG,
+  agentAwaitingReason,
   isAgentAwaitingInput,
   isSessionAwaitingInput,
+  sessionAwaitingReason,
 } from "../lib/types";
 import type {
   Agent,
@@ -277,14 +291,43 @@ type BoardView = (typeof BOARD_VIEWS)[number];
  */
 const AGENT_FETCH_STATUSES: AgentStatus[] = ["working", "waiting", "completed", "error"];
 
+/**
+ * Board-only lane for rows genuinely blocked on the human: `awaiting_reason`
+ * is `"notification"` (a permission prompt or an explicit input request).
+ * Split out of "waiting" so it is not buried among sessions that merely
+ * finished a turn (`stop`), just started (`session_start`), or were
+ * interrupted. Not a persisted status: it exists only on this board.
+ */
+const NEEDS_INPUT_COLUMN = "needs_input" as const;
+/** A column on the Agents board: an effective agent status or the needs-input lane. */
+type AgentColumn = EffectiveAgentStatus | typeof NEEDS_INPUT_COLUMN;
+/** A column on the Sessions board: an effective session status or the needs-input lane. */
+type SessionColumn = EffectiveSessionStatus | typeof NEEDS_INPUT_COLUMN;
+
+/** Presentation for the needs-input lane. Reuses the translated awaiting-reason
+ *  label so no new column title is introduced; orange sets it apart from the
+ *  yellow "waiting" lane. */
+const NEEDS_INPUT_CONFIG = {
+  labelKey: "common:awaitingReason.notification.label",
+  color: "text-orange-400",
+  dot: "bg-orange-400",
+};
+
 /** Columns of the Agents board, in display order. */
-const AGENT_COLUMNS: EffectiveAgentStatus[] = ["working", "waiting", "completed", "error"];
+const AGENT_COLUMNS: AgentColumn[] = [
+  "working",
+  NEEDS_INPUT_COLUMN,
+  "waiting",
+  "completed",
+  "error",
+];
 /**
  * Columns of the Sessions board, in display order. The waiting column is derived on the client from
  * active sessions that are waiting for input.
  */
-const SESSION_COLUMNS: EffectiveSessionStatus[] = [
+const SESSION_COLUMNS: SessionColumn[] = [
   "active",
+  NEEDS_INPUT_COLUMN,
   "waiting",
   "completed",
   "error",
@@ -365,7 +408,9 @@ export function KanbanBoard() {
     // column's request stays bounded by how many sessions actually have
     // that status. The "waiting" column is derived client-side from the
     // active set (see grouping below).
-    const persistedStatuses = SESSION_COLUMNS.filter((s) => s !== "waiting");
+    const persistedStatuses = SESSION_COLUMNS.filter(
+      (s): s is EffectiveSessionStatus => s !== "waiting" && s !== NEEDS_INPUT_COLUMN
+    );
     const results = await Promise.all(
       persistedStatuses.map((status) =>
         api.sessions.list({
@@ -438,28 +483,36 @@ export function KanbanBoard() {
   // Bucket by effective status: agents with status "waiting" OR those with
   // awaiting_input_since set go into the "waiting" column. Other columns
   // exclude agents that belong in "waiting".
+  // Rows whose awaiting_reason is "notification" (permission prompt / input
+  // request) are pulled out of "waiting" into the needs-input lane.
   const isEffectivelyWaiting = (a: Agent) => a.status === "waiting" || isAgentAwaitingInput(a);
+  const agentNeedsInput = (a: Agent) => agentAwaitingReason(a) === "notification";
+  const sessionNeedsInput = (s: Session) => sessionAwaitingReason(s) === "notification";
 
   const groupedAgents = AGENT_COLUMNS.reduce(
     (acc, status) => {
       acc[status] =
-        status === "waiting"
-          ? agents.filter(isEffectivelyWaiting)
-          : agents.filter((a) => a.status === status && !isEffectivelyWaiting(a));
+        status === NEEDS_INPUT_COLUMN
+          ? agents.filter(agentNeedsInput)
+          : status === "waiting"
+            ? agents.filter((a) => isEffectivelyWaiting(a) && !agentNeedsInput(a))
+            : agents.filter((a) => a.status === status && !isEffectivelyWaiting(a));
       return acc;
     },
-    {} as Record<EffectiveAgentStatus, Agent[]>
+    {} as Record<AgentColumn, Agent[]>
   );
 
   const groupedSessions = SESSION_COLUMNS.reduce(
     (acc, status) => {
       acc[status] =
-        status === "waiting"
-          ? sessions.filter(isSessionAwaitingInput)
-          : sessions.filter((s) => s.status === status && !isSessionAwaitingInput(s));
+        status === NEEDS_INPUT_COLUMN
+          ? sessions.filter(sessionNeedsInput)
+          : status === "waiting"
+            ? sessions.filter((s) => isSessionAwaitingInput(s) && !sessionNeedsInput(s))
+            : sessions.filter((s) => s.status === status && !isSessionAwaitingInput(s));
       return acc;
     },
-    {} as Record<EffectiveSessionStatus, Session[]>
+    {} as Record<SessionColumn, Session[]>
   );
 
   const total = view === "agents" ? agents.length : sessions.length;
@@ -530,7 +583,8 @@ export function KanbanBoard() {
       <div className="flex gap-4 min-h-[600px] overflow-x-auto pb-4 -mx-8 px-8">
         {view === "agents"
           ? AGENT_COLUMNS.map((status) => {
-              const config = STATUS_CONFIG[status];
+              const config =
+                status === NEEDS_INPUT_COLUMN ? NEEDS_INPUT_CONFIG : STATUS_CONFIG[status];
               const items = groupedAgents[status];
               const limit = expanded[status] || COLUMN_PAGE_SIZE;
               return (
@@ -539,7 +593,7 @@ export function KanbanBoard() {
                   labelKey={config.labelKey}
                   color={config.color}
                   dotClass={config.dot}
-                  pulse={status === "working" || status === "waiting"}
+                  pulse={status === "working" || status === NEEDS_INPUT_COLUMN}
                   count={items?.length ?? 0}
                   emptyLabel={t("noAgentsInColumn")}
                   tooltip={t(`tooltip.agent.${status}`)}
@@ -568,7 +622,8 @@ export function KanbanBoard() {
               );
             })
           : SESSION_COLUMNS.map((status) => {
-              const config = SESSION_STATUS_CONFIG[status];
+              const config =
+                status === NEEDS_INPUT_COLUMN ? NEEDS_INPUT_CONFIG : SESSION_STATUS_CONFIG[status];
               const items = groupedSessions[status];
               const limit = expanded[status] || COLUMN_PAGE_SIZE;
               return (
@@ -577,7 +632,7 @@ export function KanbanBoard() {
                   labelKey={config.labelKey}
                   color={config.color}
                   dotClass={config.dot}
-                  pulse={status === "active" || status === "waiting"}
+                  pulse={status === "active" || status === NEEDS_INPUT_COLUMN}
                   count={items?.length ?? 0}
                   emptyLabel={t("noSessionsInColumn")}
                   tooltip={t(`tooltip.session.${status}`)}

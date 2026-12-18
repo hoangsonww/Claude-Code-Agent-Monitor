@@ -30,13 +30,15 @@
   "tooltip": {
     "agent": {
       "working": "Agent is actively processing work right now.\n\nIt moves back to Waiting when this turn ends.",
-      "waiting": "Agent finished its turn or needs a human response, such as permission approval.\n\nIt returns to work when the session continues.",
+      "needs_input": "Agent is blocked on a permission prompt or an input request and cannot continue until you respond.\n\nIt returns to work as soon as you answer.",
+      "waiting": "Agent finished its turn and is idle until the session continues.\n\nAgents blocked on a permission prompt or question are listed under Needs input instead.",
       "completed": "Agent has fully ended for this session.\n\nNo further activity will be recorded against this agent.",
       "error": "Agent recorded an error and will not continue until the session is resumed or retried."
     },
     "session": {
       "active": "Session is mid-turn — an agent is currently working and the user is not blocking anything. This state is brief: the session returns to Waiting when the turn ends.",
-      "waiting": "Session is waiting on you. A turn may have completed, or the agent may need permission or input.\n\nLook here for sessions you owe a reply to.",
+      "needs_input": "Session is blocked on a permission prompt or an input request — it cannot continue until you respond.\n\nLook here first for sessions that genuinely need you.",
+      "waiting": "Session is idle: its last turn finished, it just started, or it was interrupted. Nothing is blocked — it waits for your next prompt.\n\nSessions blocked on a permission prompt or question are listed under Needs input instead.",
       "completed": "Session has fully closed because its CLI exited cleanly or it was explicitly closed.\n\nAll agents on this session are also completed.",
       "error": "Session ended with an error — an unrecoverable failure or an upstream API error terminated the run.",
       "abandoned": "Session went stale without a clean exit signal. Marked abandoned after 5+ minutes of no activity (for example after /resume, a network drop, or a killed CLI). Distinct from Completed: no real exit was observed."
