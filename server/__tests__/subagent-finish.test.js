@@ -37,6 +37,7 @@ process.env.DASHBOARD_LIVENESS_PROBE = "0";
 const { createApp, startServer } = require("../index");
 const { db, stmts } = require("../db");
 const hooksRouter = require("../routes/hooks");
+const subagentFinish = require("../lib/subagent-finish");
 
 const PROJECT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-finish-proj-"));
 
@@ -355,6 +356,73 @@ describe("issue #427: subagents complete without SubagentStop", () => {
     await settle();
 
     assert.equal(byName(sid, "Long background job").status, "working");
+  });
+
+  it("a SubagentStop whose meta rejects every row completes nothing", async () => {
+    const sid = "finish-stop-meta-rejects";
+    const tp = await startSession(sid);
+    // The running parent was recorded with its own spawn id. The child shares
+    // its description and type, but its spawn hook never arrived.
+    await spawn(sid, tp, {
+      description: "Review",
+      subagent_type: "general-purpose",
+      tool_use_id: "toolu_parent_review",
+    });
+    const parent = byName(sid, "Review");
+    writeMeta(
+      sid,
+      "baba1234",
+      { description: "Review", toolUseId: "toolu_child_review", finished: true },
+      new Date(Date.now() + 5_000)
+    );
+
+    // The child's SubagentStop: its meta contradicts the parent's spawn id, so
+    // neither the description, type, nor oldest-working heuristic may run.
+    await hook("SubagentStop", {
+      session_id: sid,
+      transcript_path: tp,
+      agent_id: "baba1234",
+      agent_type: "general-purpose",
+      description: "Review",
+    });
+    await settle();
+
+    assert.equal(stmts.getAgent.get(parent.id).status, "working");
+  });
+
+  it("completes a row once when both subagent dir layouts hold its meta", async () => {
+    const sid = "finish-both-layouts";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, {
+      description: "Twice listed",
+      subagent_type: "Explore",
+      tool_use_id: "toolu_twice",
+    });
+    const row = byName(sid, "Twice listed");
+    const started = Date.parse(row.started_at);
+    const first = new Date(started + 5_000);
+    // <dir>/<sid>/subagents is read before <dir>/subagents/<sid>.
+    writeMeta(
+      sid,
+      "dada0001",
+      { description: "Twice listed", toolUseId: "toolu_twice", finished: true },
+      first
+    );
+    const altDir = path.join(PROJECT_DIR, "subagents", sid);
+    fs.mkdirSync(altDir, { recursive: true });
+    const altFile = path.join(altDir, "agent-dada0002.meta.json");
+    fs.writeFileSync(
+      altFile,
+      JSON.stringify({ description: "Twice listed", toolUseId: "toolu_twice", finished: true })
+    );
+    const later = new Date(started + 50_000);
+    fs.utimesSync(altFile, later, later);
+
+    const done = subagentFinish.completeFinishedSubagents(require("../db"), sid, tp);
+    assert.equal(done.length, 1, "reported once");
+    const stored = stmts.getAgent.get(row.id);
+    assert.equal(stored.status, "completed");
+    assert.equal(stored.ended_at, first.toISOString(), "first completion's ended_at kept");
   });
 
   it("a SubagentStop with agent_id completes its own row, not a heuristic pick", async () => {

@@ -864,9 +864,14 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       summary = `Subagent completed`;
       const subagents = stmts.listAgentsBySession.all(sessionId);
       let matchingSub = null;
-      // Set when agent_id + its meta file identify the row exactly; the
-      // heuristics below must then not pick a different row (issue #427).
-      let identifiedByMeta = false;
+      // Set when agent_id names a meta file: the meta alone then decides which
+      // row (if any) this stop completes, and none of the heuristics below run
+      // (issue #427). A meta that identifies its row completes that row; a
+      // meta that matches no row (conflicting spawn id, a row that started
+      // after it, or an ambiguous description) completes nothing, rather than
+      // letting a description, type, task or oldest-working guess complete a
+      // different subagent. Sessions without meta files keep the heuristics.
+      let decidedByMeta = false;
       // Set when this session writes subagent meta files but none exists for
       // this agent_id: the stop belongs to an agent with no row of ours, so
       // the "oldest working" fallback would complete an unrelated subagent.
@@ -880,10 +885,10 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
             data.agent_id
           );
           if (metaInfo) {
+            decidedByMeta = true;
             const resolved = subagentFinish.resolveSubagentRow(dbModule, sessionId, metaInfo);
-            if (resolved.identified) {
-              identifiedByMeta = true;
-              matchingSub = resolved.row.status === "working" ? resolved.row : null;
+            if (resolved.identified && resolved.row.status === "working") {
+              matchingSub = resolved.row;
             }
           } else if (subagentFinish.sessionHasSubagentMetas(data.transcript_path, sessionId)) {
             unknownAgent = true;
@@ -897,7 +902,7 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       // SubagentStop provides: agent_type (e.g. "Explore", "test-engineer"),
       // agent_id (Claude's internal ID), description, last_assistant_message.
       const subDesc = data.description || data.agent_type || data.subagent_type || null;
-      if (!identifiedByMeta && subDesc) {
+      if (!decidedByMeta && subDesc) {
         const namePrefix = subDesc.length > 57 ? subDesc.slice(0, 57) : subDesc;
         matchingSub = subagents.find(
           (a) => a.type === "subagent" && a.status === "working" && a.name.startsWith(namePrefix)
@@ -905,14 +910,14 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       }
 
       // Try matching by agent_type against stored subagent_type
-      if (!matchingSub && !identifiedByMeta && data.agent_type) {
+      if (!matchingSub && !decidedByMeta && data.agent_type) {
         matchingSub = subagents.find(
           (a) =>
             a.type === "subagent" && a.status === "working" && a.subagent_type === data.agent_type
         );
       }
 
-      if (!matchingSub && !identifiedByMeta) {
+      if (!matchingSub && !decidedByMeta) {
         const prompt = data.prompt ? data.prompt.slice(0, 500) : null;
         if (prompt) {
           matchingSub = subagents.find(
@@ -923,7 +928,7 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
 
       // Fallback: oldest working subagent — never for a stop we could tie to
       // its own row, or to an agent this session has no transcript for.
-      if (!matchingSub && !identifiedByMeta && !unknownAgent) {
+      if (!matchingSub && !decidedByMeta && !unknownAgent) {
         matchingSub = subagents.find((a) => a.type === "subagent" && a.status === "working");
       }
 

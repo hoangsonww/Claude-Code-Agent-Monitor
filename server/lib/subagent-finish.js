@@ -184,13 +184,23 @@ function resolveSubagentRow(dbModule, sessionId, metaInfo, spawnIndex) {
  */
 function completeSubagentRow(dbModule, row, endedAt) {
   if (!row || row.type !== "subagent" || row.status !== "working") return null;
-  const { stmts } = dbModule;
+  const { db, stmts } = dbModule;
   let ended = endedAt || new Date().toISOString();
   const startedMs = Date.parse(row.started_at || "");
   if (Number.isFinite(startedMs) && Date.parse(ended) < startedMs) {
     ended = new Date(startedMs).toISOString();
   }
-  stmts.updateAgent.run(null, "completed", null, null, ended, null, row.id);
+  // Conditional on the STORED status: `row` may be a cached copy (e.g. from a
+  // spawn index built before an earlier completion in the same sweep), so a
+  // second completion must neither overwrite ended_at nor be reported again.
+  const result = db
+    .prepare(
+      `UPDATE agents SET status = 'completed', current_tool = NULL, ended_at = ?,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = ? AND type = 'subagent' AND status = 'working'`
+    )
+    .run(ended, row.id);
+  if (result.changes === 0) return null;
   return stmts.getAgent.get(row.id);
 }
 
