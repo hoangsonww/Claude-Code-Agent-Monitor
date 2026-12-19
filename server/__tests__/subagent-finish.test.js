@@ -15,7 +15,8 @@
  *   2. The watchdog sweep completes a stuck row whose meta says finished,
  *      with no hook at all, and leaves other working subagents alone.
  *   3. The description fallback never completes a later re-run that reuses
- *      the same description.
+ *      the same description, an overlapping run, or a row whose recorded
+ *      spawn id contradicts the meta's; ended_at never precedes started_at.
  *   4. A SubagentStop for an agent this session has no meta for does not
  *      complete an unrelated working subagent.
  *
@@ -75,10 +76,15 @@ function transcriptFor(sid) {
   return p;
 }
 
-function writeMeta(sid, claudeAgentId, meta) {
+// `mtime` pins the file's write time. Tests that rely on the description
+// fallback's "started before the meta was written" bound set it explicitly:
+// on Linux a freshly written file's mtime can trail the DB clock by a few ms.
+function writeMeta(sid, claudeAgentId, meta, mtime) {
   const dir = path.join(PROJECT_DIR, sid, "subagents");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `agent-${claudeAgentId}.meta.json`), JSON.stringify(meta));
+  const file = path.join(dir, `agent-${claudeAgentId}.meta.json`);
+  fs.writeFileSync(file, JSON.stringify(meta));
+  if (mtime) fs.utimesSync(file, mtime, mtime);
 }
 
 function subagentsOf(sid) {
@@ -201,7 +207,12 @@ describe("issue #427: subagents complete without SubagentStop", () => {
     // Spawn events without tool_use_id force the description fallback.
     await spawn(sid, tp, { description: "Retry me", subagent_type: "Explore" });
     const first = byName(sid, "Retry me");
-    writeMeta(sid, "cccc3333", { description: "Retry me", finished: true });
+    writeMeta(
+      sid,
+      "cccc3333",
+      { description: "Retry me", finished: true },
+      new Date(Date.now() + 5_000)
+    );
     await hooksRouter.watchdogCheck();
     assert.equal(stmts.getAgent.get(first.id).status, "completed");
 
@@ -214,6 +225,69 @@ describe("issue #427: subagents complete without SubagentStop", () => {
     assert.ok(second, "precondition: re-run is working");
     await hooksRouter.watchdogCheck();
     assert.equal(stmts.getAgent.get(second.id).status, "working");
+  });
+
+  it("description fallback never picks a row whose recorded spawn id differs", async () => {
+    const sid = "finish-conflicting-spawn-id";
+    const tp = await startSession(sid);
+    // Parent and child share the description; only the parent's spawn hook
+    // (with its tool_use_id) reached the dashboard.
+    await spawn(sid, tp, {
+      description: "Review",
+      subagent_type: "general-purpose",
+      tool_use_id: "toolu_review_parent",
+    });
+    const parent = byName(sid, "Review");
+    writeMeta(
+      sid,
+      "c1d2c1d2",
+      { description: "Review", toolUseId: "toolu_review_child", finished: true },
+      new Date(Date.now() + 5_000)
+    );
+
+    await hooksRouter.watchdogCheck();
+    assert.equal(stmts.getAgent.get(parent.id).status, "working");
+  });
+
+  it("description fallback never completes a run that started after the meta was written", async () => {
+    const sid = "finish-strict-bound";
+    const tp = await startSession(sid);
+    // An earlier run (spawn hook lost) finished one second ago; a new run with
+    // the same description and no spawn id starts now.
+    writeMeta(
+      sid,
+      "e1e1e1e1",
+      { description: "Late job", toolUseId: "toolu_lost", finished: true },
+      new Date(Date.now() - 1_000)
+    );
+    await spawn(sid, tp, { description: "Late job", subagent_type: "Explore" });
+    const row = byName(sid, "Late job");
+
+    await hooksRouter.watchdogCheck();
+    assert.equal(stmts.getAgent.get(row.id).status, "working");
+  });
+
+  it("never stores ended_at before started_at", async () => {
+    const sid = "finish-ended-after-started";
+    const tp = await startSession(sid);
+    await spawn(sid, tp, {
+      description: "Quick fetch",
+      subagent_type: "web-fetch",
+      tool_use_id: "toolu_quick",
+    });
+    const row = byName(sid, "Quick fetch");
+    // Exact spawn-id match, but the file's mtime trails the row's start.
+    writeMeta(
+      sid,
+      "f1f1f1f1",
+      { description: "Quick fetch", toolUseId: "toolu_quick", finished: true },
+      new Date(Date.parse(row.started_at) - 10_000)
+    );
+
+    await hooksRouter.watchdogCheck();
+    const done = stmts.getAgent.get(row.id);
+    assert.equal(done.status, "completed");
+    assert.ok(Date.parse(done.ended_at) >= Date.parse(done.started_at), "ended_at >= started_at");
   });
 
   it("description fallback never reassigns a finished run's meta to an overlapping run", async () => {

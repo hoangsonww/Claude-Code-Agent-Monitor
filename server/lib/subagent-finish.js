@@ -92,10 +92,6 @@ function listFinishedSubagentMetas(transcriptPath, sessionId) {
   return out;
 }
 
-// File mtimes can trail the DB clock by a few ms (coarse filesystem timestamp
-// granularity on Linux), so "started before the meta was written" allows slack.
-const META_MTIME_SLACK_MS = 2000;
-
 /**
  * Map tool_use_id -> spawned agent row for every hook-created spawn in the
  * session. Built once per sweep so resolving N metas costs one query, not N.
@@ -118,9 +114,13 @@ function buildSpawnIndex(dbModule, sessionId) {
     )
     .all(sessionId);
   const index = new Map();
+  // Reverse map: agent row id -> the spawn tool_use_id recorded for it.
+  index.spawnIdByRow = new Map();
   for (const r of rows) {
     const { spawn_tool_use_id: key, ...row } = r;
-    if (typeof key === "string" && key && !index.has(key)) index.set(key, row);
+    if (typeof key !== "string" || !key) continue;
+    if (!index.has(key)) index.set(key, row);
+    if (!index.spawnIdByRow.has(row.id)) index.spawnIdByRow.set(row.id, key);
   }
   return index;
 }
@@ -142,9 +142,10 @@ function resolveSubagentRow(dbModule, sessionId, metaInfo, spawnIndex) {
   const meta = metaInfo && metaInfo.meta;
   if (!meta) return { identified: false, row: null };
 
-  if (typeof meta.toolUseId === "string" && meta.toolUseId) {
-    const index = spawnIndex || buildSpawnIndex(dbModule, sessionId);
-    const row = index.get(meta.toolUseId);
+  const metaSpawnId = typeof meta.toolUseId === "string" && meta.toolUseId ? meta.toolUseId : null;
+  const index = spawnIndex || buildSpawnIndex(dbModule, sessionId);
+  if (metaSpawnId) {
+    const row = index.get(metaSpawnId);
     if (row) return { identified: true, row };
   }
 
@@ -155,37 +156,41 @@ function resolveSubagentRow(dbModule, sessionId, metaInfo, spawnIndex) {
   // otherwise it is ambiguous and nothing is completed. Counting completed
   // rows keeps a finished run's meta from being reassigned to an overlapping
   // run with the same description, and the start-time bound keeps it from a
-  // later re-run.
+  // later re-run. The bound is strict: a row that started after the meta was
+  // written cannot own it, however close the two times are.
+  //
+  // A row whose recorded spawn tool_use_id differs from the meta's toolUseId
+  // is a different agent (e.g. a parent and its unrecorded child sharing the
+  // description "Review"), so it is never a candidate. Rows with no recorded
+  // spawn id, or metas without a toolUseId, keep the description fallback.
   const name = subagentDisplayName(meta.description);
   if (!name) return { identified: false, row: null };
   const candidates = db
     .prepare(`SELECT * FROM agents WHERE session_id = ? AND type = 'subagent' AND name = ?`)
     .all(sessionId, name)
     .filter((a) => {
+      const recordedSpawnId = index.spawnIdByRow.get(a.id);
+      if (metaSpawnId && recordedSpawnId && recordedSpawnId !== metaSpawnId) return false;
       const started = Date.parse(a.started_at || "");
-      return (
-        !Number.isFinite(started) ||
-        !metaInfo.mtimeMs ||
-        started <= metaInfo.mtimeMs + META_MTIME_SLACK_MS
-      );
+      return !Number.isFinite(started) || !metaInfo.mtimeMs || started <= metaInfo.mtimeMs;
     });
   if (candidates.length === 1) return { identified: true, row: candidates[0] };
   return { identified: false, row: null };
 }
 
-/** Mark a working subagent row completed. Returns the updated row, or null. */
+/**
+ * Mark a working subagent row completed. Returns the updated row, or null.
+ * `ended_at` is never earlier than the row's `started_at`.
+ */
 function completeSubagentRow(dbModule, row, endedAt) {
   if (!row || row.type !== "subagent" || row.status !== "working") return null;
   const { stmts } = dbModule;
-  stmts.updateAgent.run(
-    null,
-    "completed",
-    null,
-    null,
-    endedAt || new Date().toISOString(),
-    null,
-    row.id
-  );
+  let ended = endedAt || new Date().toISOString();
+  const startedMs = Date.parse(row.started_at || "");
+  if (Number.isFinite(startedMs) && Date.parse(ended) < startedMs) {
+    ended = new Date(startedMs).toISOString();
+  }
+  stmts.updateAgent.run(null, "completed", null, null, ended, null, row.id);
   return stmts.getAgent.get(row.id);
 }
 
