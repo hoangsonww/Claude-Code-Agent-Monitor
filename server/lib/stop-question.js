@@ -70,19 +70,30 @@ function leadingText(content) {
   return text.replace(/^\s+/, "");
 }
 
+/** True for text the harness injects in place of a human prompt. */
+function isHarnessText(lead) {
+  return lead.startsWith("<task-notification") || lead.startsWith("[SYSTEM NOTIFICATION");
+}
+
 /**
  * True for a transcript entry that is a real human prompt, which starts a new
  * turn: a `user` entry that is not a tool result or a harness injection
  * (`isMeta`, task notifications, system-notification banners - the same rules
  * as the transcript viewer's sender classifier), or a prompt the user typed
- * while Claude was mid-turn (`attachment` of type `queued_command` with a human
- * origin, which has no `user` entry of its own).
+ * while Claude was mid-turn (a nonempty `queued_command` attachment, which has
+ * no `user` entry of its own). As in the viewer (`routes/sessions.js`), older
+ * builds omit `origin` on typed prompts, so a missing origin counts as human
+ * unless the text is a harness notification; any other origin does not.
  */
 function isUserPrompt(entry) {
   if (!entry) return false;
   if (entry.type === "attachment") {
     const att = entry.attachment;
-    return !!att && att.type === "queued_command" && att.origin?.kind === "human";
+    if (!att || att.type !== "queued_command") return false;
+    const queued = leadingText(att.prompt);
+    if (!queued || isHarnessText(queued)) return false;
+    const kind = typeof att.origin?.kind === "string" ? att.origin.kind : null;
+    return kind === null || kind === "human";
   }
   if (entry.type !== "user") return false;
   if (entry.isMeta === true || entry.toolUseResult !== undefined) return false;
@@ -91,11 +102,7 @@ function isUserPrompt(entry) {
     return false;
   }
   if (typeof content !== "string" && !Array.isArray(content)) return false;
-  const lead = leadingText(content);
-  if (lead.startsWith("<task-notification") || lead.startsWith("[SYSTEM NOTIFICATION")) {
-    return false;
-  }
-  return true;
+  return !isHarnessText(leadingText(content));
 }
 
 /** The `ask` of a closing question card in this assistant entry, if any. */
@@ -119,6 +126,29 @@ function closingAsk(entry) {
 }
 
 /**
+ * Open a transcript only if it is a regular file. This runs synchronously while
+ * a hook is being ingested, so it must never block: opening a named pipe waits
+ * for a writer. The path is checked before opening, opened non-blocking where
+ * the platform supports it (in case it is swapped in between), and the opened
+ * descriptor is checked again.
+ *
+ * @param {string} file - Path from the hook payload.
+ * @returns {{ fd: number, size: number } | null} Null for anything not a regular file.
+ */
+function openRegularFile(file) {
+  if (!fs.statSync(file).isFile()) return null;
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+  try {
+    const stat = fs.fstatSync(fd);
+    if (stat.isFile()) return { fd, size: stat.size };
+  } catch {
+    /* fall through and close */
+  }
+  fs.closeSync(fd);
+  return null;
+}
+
+/**
  * True when the current turn (everything after the last real user prompt)
  * ended with a closing question card. Reads only the transcript's tail.
  *
@@ -129,8 +159,10 @@ function turnEndedWithAsk(transcriptPath) {
   if (typeof transcriptPath !== "string" || !transcriptPath) return false;
   let fd;
   try {
-    fd = fs.openSync(transcriptPath, "r");
-    const { size } = fs.fstatSync(fd);
+    const opened = openRegularFile(transcriptPath);
+    if (!opened) return false;
+    fd = opened.fd;
+    const { size } = opened;
     const start = Math.max(0, size - TAIL_BYTES);
     const buf = Buffer.alloc(size - start);
     fs.readSync(fd, buf, 0, buf.length, start);

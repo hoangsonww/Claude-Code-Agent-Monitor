@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const http = require("http");
+const { execFileSync } = require("child_process");
 
 const TEST_DB = path.join(os.tmpdir(), `stop-question-${Date.now()}-${process.pid}.db`);
 process.env.DASHBOARD_DB_PATH = TEST_DB;
@@ -171,6 +172,38 @@ describe("turnEndedWithAsk", () => {
     assert.equal(turnEndedWithAsk(file), true);
   });
 
+  it("treats a legacy queued prompt without an origin as a human reply", () => {
+    const file = transcript("queued-legacy", [
+      prompt("first"),
+      wrapUp({ ask: "Old question?" }),
+      toolResult(),
+      { type: "attachment", attachment: { type: "queued_command", prompt: "do both" } },
+      text("Done."),
+    ]);
+    assert.equal(turnEndedWithAsk(file), false);
+  });
+
+  it("does not treat origin-less harness notifications or blank prompts as a reply", () => {
+    for (const [name, queued] of [
+      ["task", "<task-notification><task-id>b1</task-id></task-notification>"],
+      ["banner", "  [SYSTEM NOTIFICATION - NOT USER INPUT] task finished"],
+      ["blank", "   "],
+    ]) {
+      const file = transcript(`queued-${name}`, [
+        prompt("check"),
+        wrapUp({ ask: "Do both?" }),
+        toolResult(),
+        { type: "attachment", attachment: { type: "queued_command", prompt: queued } },
+        text("Done."),
+      ]);
+      assert.equal(turnEndedWithAsk(file), true, name);
+    }
+  });
+
+  it("is false for a directory", () => {
+    assert.equal(turnEndedWithAsk(TMP), false);
+  });
+
   it("is false for a missing or unreadable transcript", () => {
     assert.equal(turnEndedWithAsk(path.join(TMP, "missing.jsonl")), false);
     assert.equal(turnEndedWithAsk(undefined), false);
@@ -232,6 +265,50 @@ describe("Stop hook: awaiting_reason", () => {
     assert.ok(sess.awaiting_input_since, "question wait must survive subagent activity");
     assert.equal(sess.awaiting_reason, "question");
   });
+
+  it(
+    "does not stall the hook or the dashboard on a named-pipe transcript path",
+    { skip: process.platform === "win32" && "mkfifo is not available on Windows" },
+    () => {
+      // A blocking open would freeze this process's event loop, so the server
+      // runs in a child that can be killed when the timeout expires.
+      const fifo = path.join(TMP, "pipe.jsonl");
+      execFileSync("mkfifo", [fifo]);
+      const script = `
+        const { createApp, startServer } = require(${JSON.stringify(path.join(__dirname, "..", "index"))});
+        (async () => {
+          const server = await startServer(createApp(), 0);
+          const base = "http://127.0.0.1:" + server.address().port;
+          const hook = (hook_type, data) =>
+            fetch(base + "/api/hooks/event", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ hook_type, data }),
+            });
+          const session_id = "stopq-fifo";
+          await hook("SessionStart", { session_id });
+          await hook("UserPromptSubmit", { session_id, prompt: "go" });
+          const stop = await hook("Stop", {
+            session_id,
+            transcript_path: ${JSON.stringify(fifo)},
+            last_assistant_message: "Shall I commit?",
+          });
+          const health = await fetch(base + "/api/health");
+          const { session } = await (await fetch(base + "/api/sessions/" + session_id)).json();
+          console.log("RESULT " + JSON.stringify([stop.status, health.status, session.awaiting_reason]));
+          process.exit(0);
+        })();
+      `;
+      const out = execFileSync(process.execPath, ["-e", script], {
+        encoding: "utf8",
+        timeout: 20000,
+        killSignal: "SIGKILL",
+        env: { ...process.env, DASHBOARD_DB_PATH: path.join(TMP, "fifo.db") },
+      });
+      // Falls back to the final message line, which is a question.
+      assert.match(out, /RESULT \[200,200,"question"\]/);
+    }
+  );
 
   it("clears the question when the user replies", async () => {
     const sid = "stopq-reply";
