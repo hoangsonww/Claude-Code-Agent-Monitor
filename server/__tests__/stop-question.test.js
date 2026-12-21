@@ -13,7 +13,8 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const http = require("http");
-const { execFileSync } = require("child_process");
+const { execFile, execFileSync } = require("child_process");
+const { promisify } = require("util");
 
 const TEST_DB = path.join(os.tmpdir(), `stop-question-${Date.now()}-${process.pid}.db`);
 process.env.DASHBOARD_DB_PATH = TEST_DB;
@@ -269,9 +270,10 @@ describe("Stop hook: awaiting_reason", () => {
   it(
     "does not stall the hook or the dashboard on a named-pipe transcript path",
     { skip: process.platform === "win32" && "mkfifo is not available on Windows" },
-    () => {
+    async () => {
       // A blocking open would freeze this process's event loop, so the server
-      // runs in a child that can be killed when the timeout expires.
+      // runs in a child that can be killed when the timeout expires. The result
+      // is read from the session list, which is what the board loads.
       const fifo = path.join(TMP, "pipe.jsonl");
       execFileSync("mkfifo", [fifo]);
       const script = `
@@ -294,19 +296,20 @@ describe("Stop hook: awaiting_reason", () => {
             last_assistant_message: "Shall I commit?",
           });
           const health = await fetch(base + "/api/health");
-          const { session } = await (await fetch(base + "/api/sessions/" + session_id)).json();
+          const { sessions } = await (await fetch(base + "/api/sessions")).json();
+          const session = sessions.find((s) => s.id === session_id);
           console.log("RESULT " + JSON.stringify([stop.status, health.status, session.awaiting_reason]));
           process.exit(0);
         })();
       `;
-      const out = execFileSync(process.execPath, ["-e", script], {
+      const { stdout } = await promisify(execFile)(process.execPath, ["-e", script], {
         encoding: "utf8",
         timeout: 20000,
         killSignal: "SIGKILL",
         env: { ...process.env, DASHBOARD_DB_PATH: path.join(TMP, "fifo.db") },
       });
       // Falls back to the final message line, which is a question.
-      assert.match(out, /RESULT \[200,200,"question"\]/);
+      assert.match(stdout, /RESULT \[200,200,"question"\]/);
     }
   );
 
