@@ -26,6 +26,9 @@ const path = require("path");
 // an id taken from a hook payload can never walk out of the subagents dir.
 const CLAUDE_AGENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
+// Real metas are a few hundred bytes; anything past this is not one.
+const MAX_META_BYTES = 64 * 1024;
+
 /** Same display-name rule the PreToolUse "Agent" hook uses for a description. */
 function subagentDisplayName(description) {
   if (typeof description !== "string" || !description) return null;
@@ -38,13 +41,45 @@ function subagentDirs(transcriptPath, sessionId) {
   return [path.join(dir, sessionId, "subagents"), path.join(dir, "subagents", sessionId)];
 }
 
+/**
+ * Read one meta file, or null when it is missing, partial (mid-write), not a
+ * regular file, or larger than MAX_META_BYTES.
+ *
+ * This runs synchronously during hook ingestion and the watchdog tick, so it
+ * must never block or read without a bound: opening a named pipe waits for a
+ * writer. The path is checked before opening, opened non-blocking where the
+ * platform supports it (in case it is swapped in between), and the opened
+ * descriptor is checked again. The read itself is capped too, because a file
+ * can grow after its size was checked.
+ */
 function readMetaFile(file) {
+  let fd;
   try {
-    const meta = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!fs.statSync(file).isFile()) return null;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_META_BYTES) return null;
+    const buf = Buffer.alloc(MAX_META_BYTES + 1);
+    let length = 0;
+    while (length < buf.length) {
+      const n = fs.readSync(fd, buf, length, buf.length - length, null);
+      if (n === 0) break;
+      length += n;
+    }
+    if (length > MAX_META_BYTES) return null;
+    const meta = JSON.parse(buf.toString("utf8", 0, length));
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
-    return { meta, mtimeMs: fs.statSync(file).mtimeMs };
+    return { meta, mtimeMs: stat.mtimeMs };
   } catch {
-    return null; // missing, partial (mid-write) or unreadable — try again later
+    return null; // try again on the next hook or sweep
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }
 

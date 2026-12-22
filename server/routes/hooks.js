@@ -872,9 +872,11 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       // letting a description, type, task or oldest-working guess complete a
       // different subagent. Sessions without meta files keep the heuristics.
       let decidedByMeta = false;
-      // Set when this session writes subagent meta files but none exists for
-      // this agent_id: the stop belongs to an agent with no row of ours, so
-      // the "oldest working" fallback would complete an unrelated subagent.
+      // Set when this session writes subagent meta files but none can be read
+      // for this agent_id: we cannot tell which row (if any) stopped. Another
+      // running subagent may share its type, description or prompt, so no
+      // heuristic runs; the finished-meta sweep completes the row once its
+      // meta proves it.
       let unknownAgent = false;
 
       if (data.agent_id && data.transcript_path) {
@@ -901,8 +903,9 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       // Try to identify which subagent stopped using available data.
       // SubagentStop provides: agent_type (e.g. "Explore", "test-engineer"),
       // agent_id (Claude's internal ID), description, last_assistant_message.
+      const useHeuristics = !decidedByMeta && !unknownAgent;
       const subDesc = data.description || data.agent_type || data.subagent_type || null;
-      if (!decidedByMeta && subDesc) {
+      if (useHeuristics && subDesc) {
         const namePrefix = subDesc.length > 57 ? subDesc.slice(0, 57) : subDesc;
         matchingSub = subagents.find(
           (a) => a.type === "subagent" && a.status === "working" && a.name.startsWith(namePrefix)
@@ -910,14 +913,14 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       }
 
       // Try matching by agent_type against stored subagent_type
-      if (!matchingSub && !decidedByMeta && data.agent_type) {
+      if (!matchingSub && useHeuristics && data.agent_type) {
         matchingSub = subagents.find(
           (a) =>
             a.type === "subagent" && a.status === "working" && a.subagent_type === data.agent_type
         );
       }
 
-      if (!matchingSub && !decidedByMeta) {
+      if (!matchingSub && useHeuristics) {
         const prompt = data.prompt ? data.prompt.slice(0, 500) : null;
         if (prompt) {
           matchingSub = subagents.find(
@@ -926,9 +929,8 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
         }
       }
 
-      // Fallback: oldest working subagent — never for a stop we could tie to
-      // its own row, or to an agent this session has no transcript for.
-      if (!matchingSub && !decidedByMeta && !unknownAgent) {
+      // Fallback: oldest working subagent.
+      if (!matchingSub && useHeuristics) {
         matchingSub = subagents.find((a) => a.type === "subagent" && a.status === "working");
       }
 

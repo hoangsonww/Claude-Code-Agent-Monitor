@@ -18,7 +18,10 @@
  *      the same description, an overlapping run, or a row whose recorded
  *      spawn id contradicts the meta's; ended_at never precedes started_at.
  *   4. A SubagentStop for an agent this session has no meta for does not
- *      complete an unrelated working subagent.
+ *      complete an unrelated working subagent, even one that shares its type,
+ *      description or prompt. Sessions without metas keep the heuristics.
+ *   5. A malformed meta (named pipe, directory, oversized) is skipped and
+ *      cannot stall the hook, the watchdog or the dashboard.
  *
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
@@ -29,6 +32,8 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const http = require("http");
+const { execFile, execFileSync } = require("child_process");
+const { promisify } = require("util");
 
 const TEST_DB = path.join(os.tmpdir(), `subagent-finish-${Date.now()}-${process.pid}.db`);
 process.env.DASHBOARD_DB_PATH = TEST_DB;
@@ -357,6 +362,134 @@ describe("issue #427: subagents complete without SubagentStop", () => {
 
     assert.equal(byName(sid, "Long background job").status, "working");
   });
+
+  // Each heuristic on its own, so one that still ran could not hide behind another.
+  for (const [heuristic, extra] of [
+    ["type", { agent_type: "general-purpose" }],
+    ["description", { agent_type: "", description: "Shared work" }],
+    ["task", { agent_type: "", prompt: "Do: Shared work" }],
+  ]) {
+    it(`an unknown agent's SubagentStop never completes a running one by ${heuristic}`, async () => {
+      const sid = `finish-unknown-${heuristic}`;
+      const tp = await startSession(sid);
+      await spawn(sid, tp, {
+        description: "Shared work",
+        subagent_type: "general-purpose",
+        tool_use_id: "toolu_shared",
+      });
+      const stop = { session_id: sid, transcript_path: tp, agent_id: "9999ffff", ...extra };
+      writeMeta(sid, "7777aaaa", { description: "Shared work", toolUseId: "toolu_shared" });
+
+      await hook("SubagentStop", stop);
+      await settle();
+      assert.equal(byName(sid, "Shared work").status, "working");
+
+      // The running agent's own meta still completes it.
+      writeMeta(sid, "7777aaaa", {
+        description: "Shared work",
+        toolUseId: "toolu_shared",
+        finished: true,
+      });
+      await hooksRouter.watchdogCheck();
+      assert.equal(byName(sid, "Shared work").status, "completed");
+    });
+
+    it(`a session without metas still matches a SubagentStop by ${heuristic}`, async () => {
+      const sid = `finish-legacy-${heuristic}`;
+      const tp = await startSession(sid);
+      // An older row, so the oldest-working fallback would pick the wrong one.
+      await spawn(sid, tp, { description: "Older job", subagent_type: "Explore" });
+      await spawn(sid, tp, { description: "Shared work", subagent_type: "general-purpose" });
+
+      await hook("SubagentStop", {
+        session_id: sid,
+        transcript_path: tp,
+        agent_id: "9999ffff",
+        ...extra,
+      });
+      await settle();
+      assert.equal(byName(sid, "Shared work").status, "completed");
+      assert.equal(byName(sid, "Older job").status, "working");
+    });
+  }
+
+  it("skips a meta that is a directory or oversized", async () => {
+    const sid = "finish-bad-metas";
+    const tp = await startSession(sid);
+    const meta = { description: "Bad meta", toolUseId: "toolu_bad", finished: true };
+    await spawn(sid, tp, { ...meta, subagent_type: "Explore", tool_use_id: "toolu_bad" });
+    writeMeta(sid, "0b160000", { ...meta, padding: "x".repeat(64 * 1024) });
+    fs.mkdirSync(path.join(PROJECT_DIR, sid, "subagents", "agent-0d120000.meta.json"));
+
+    for (const agent_id of ["0b160000", "0d120000"]) {
+      const res = await hook("SubagentStop", {
+        session_id: sid,
+        transcript_path: tp,
+        agent_id,
+        agent_type: "Explore",
+      });
+      assert.equal(res.status, 200);
+    }
+    await hooksRouter.watchdogCheck();
+    assert.equal(byName(sid, "Bad meta").status, "working");
+
+    // A readable meta next to them still works.
+    writeMeta(sid, "600d0000", meta);
+    await hooksRouter.watchdogCheck();
+    assert.equal(byName(sid, "Bad meta").status, "completed");
+  });
+
+  it(
+    "a named-pipe meta cannot stall the hook, the watchdog or the dashboard",
+    { skip: process.platform === "win32" && "mkfifo is not available on Windows" },
+    async () => {
+      // A blocking open would freeze this process's event loop, so the server
+      // runs in a child that can be killed when the timeout expires.
+      const sid = "finish-fifo";
+      const tp = transcriptFor(sid);
+      const dir = path.join(PROJECT_DIR, sid, "subagents");
+      fs.mkdirSync(dir, { recursive: true });
+      execFileSync("mkfifo", [path.join(dir, "agent-f1f0f1f0.meta.json")]);
+      const script = `
+        const root = ${JSON.stringify(path.join(__dirname, ".."))};
+        const { createApp, startServer } = require(root + "/index");
+        const hooksRouter = require(root + "/routes/hooks");
+        (async () => {
+          const server = await startServer(createApp(), 0);
+          const base = "http://127.0.0.1:" + server.address().port;
+          const ids = ${JSON.stringify({ session_id: sid, transcript_path: tp })};
+          const hook = (hook_type, data) =>
+            fetch(base + "/api/hooks/event", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ hook_type, data: { ...ids, ...data } }),
+            });
+          await hook("SessionStart", {});
+          await hook("UserPromptSubmit", { prompt: "go" });
+          await hook("PreToolUse", {
+            tool_name: "Agent",
+            tool_use_id: "toolu_fifo",
+            tool_input: { description: "Piped", subagent_type: "Explore", prompt: "p" },
+          });
+          const stop = await hook("SubagentStop", { agent_id: "f1f0f1f0", agent_type: "Explore" });
+          await hooksRouter.watchdogCheck();
+          const health = await fetch(base + "/api/health");
+          const row = require(root + "/db")
+            .db.prepare("SELECT status FROM agents WHERE type = 'subagent'")
+            .get();
+          console.log("RESULT " + JSON.stringify([stop.status, health.status, row.status]));
+          process.exit(0);
+        })();
+      `;
+      const { stdout } = await promisify(execFile)(process.execPath, ["-e", script], {
+        encoding: "utf8",
+        timeout: 20000,
+        killSignal: "SIGKILL",
+        env: { ...process.env, DASHBOARD_DB_PATH: path.join(PROJECT_DIR, "fifo.db") },
+      });
+      assert.match(stdout, /RESULT \[200,200,"working"\]/);
+    }
+  );
 
   it("a SubagentStop whose meta rejects every row completes nothing", async () => {
     const sid = "finish-stop-meta-rejects";
