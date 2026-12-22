@@ -10,7 +10,12 @@
 
 const fs = require("node:fs");
 
-/** Bytes read from the end of the transcript; the final turn lives there. */
+/**
+ * Bytes read from the end of the transcript, where a turn's closing card sits.
+ * Deliberately bounded, since this runs while the hook is being ingested. Best
+ * effort: a card followed by more than this much transcript is not seen, so
+ * that Stop is "question" only if its final message line is one.
+ */
 const TAIL_BYTES = 512 * 1024;
 
 /** Trailing characters that may follow a question mark at the end of a line
@@ -150,7 +155,8 @@ function openRegularFile(file) {
 
 /**
  * True when the current turn (everything after the last real user prompt)
- * ended with a closing question card. Reads only the transcript's tail.
+ * ended with a closing question card. Reads only the last TAIL_BYTES of the
+ * transcript, so a card further back than that is missed.
  *
  * @param {unknown} transcriptPath - Path to the session's JSONL transcript.
  * @returns {boolean}

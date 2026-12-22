@@ -7,7 +7,7 @@
  * @author Son Nguyen <hoangson091104@gmail.com>
  */
 
-const { describe, it, before, after } = require("node:test");
+const { describe, it, before, after, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
@@ -201,6 +201,34 @@ describe("turnEndedWithAsk", () => {
     }
   });
 
+  it("reads at most the last 512 KiB, so it misses a card further back", () => {
+    const limit = 512 * 1024;
+    const withCardBefore = (name, bytes) =>
+      transcript(name, [
+        prompt("go"),
+        wrapUp({ ask: "Merge it?" }),
+        toolResult(),
+        text("x".repeat(bytes)),
+        text("Done."),
+      ]);
+    const inside = withCardBefore("tail-inside", limit - 4096);
+    const outside = withCardBefore("tail-outside", limit);
+
+    const reads = mock.method(fs, "readSync");
+    try {
+      assert.equal(turnEndedWithAsk(inside), true);
+      assert.equal(turnEndedWithAsk(outside), false);
+      const bytes = reads.mock.calls.map((call) => call.result);
+      assert.ok(bytes.length > 0, "the transcript was read");
+      assert.ok(
+        bytes.reduce((sum, n) => sum + n, 0) <= 2 * limit,
+        "neither transcript was read past the limit"
+      );
+    } finally {
+      reads.mock.restore();
+    }
+  });
+
   it("is false for a directory", () => {
     assert.equal(turnEndedWithAsk(TMP), false);
   });
@@ -238,6 +266,24 @@ describe("Stop hook: awaiting_reason", () => {
     await hook("UserPromptSubmit", { session_id: sid, prompt: "go" });
     await hook("Stop", { session_id: sid, last_assistant_message: "Fixed.\n\nShall I commit?" });
     assert.equal((await sessionOf(sid)).awaiting_reason, "question");
+  });
+
+  it("falls back to the final line when the card is beyond the scanned tail", async () => {
+    const file = transcript("hook-tail-outside", [
+      prompt("go"),
+      wrapUp({ ask: "Merge it?" }),
+      toolResult(),
+      text("x".repeat(512 * 1024)),
+    ]);
+    for (const [session_id, last_assistant_message, reason] of [
+      ["stopq-tail-statement", "Done.", "stop"],
+      ["stopq-tail-question", "Should I merge it?", "question"],
+    ]) {
+      await hook("SessionStart", { session_id });
+      await hook("UserPromptSubmit", { session_id, prompt: "go" });
+      await hook("Stop", { session_id, transcript_path: file, last_assistant_message });
+      assert.equal((await sessionOf(session_id)).awaiting_reason, reason);
+    }
   });
 
   it("keeps 'stop' when the turn ended without a question", async () => {
