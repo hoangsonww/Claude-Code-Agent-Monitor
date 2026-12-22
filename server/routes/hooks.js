@@ -20,6 +20,7 @@ const {
 } = require("../../scripts/import-history");
 const { evaluateEvent } = require("../lib/alerts");
 const { ingestWorkflowsForSession } = require("../lib/workflow-ingest");
+const subagentFinish = require("../lib/subagent-finish");
 // Required as a module object (not destructured) so tests can swap
 // `liveness.probeLiveCwds` and the watchdog picks the stub up at call time.
 const liveness = require("../lib/session-liveness");
@@ -769,9 +770,32 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       // NOTE: PostToolUse for "Agent" tool fires immediately when a subagent is
       // backgrounded — it does NOT mean the subagent finished its work.
       // Subagent completion is handled by SubagentStop, not here.
+      //
+      // Exception: SubagentHandback is the subagent's own last tool call — it
+      // hands its result back and the subagent ends. The payload's agent_id
+      // names its agent-<id>.meta.json, which ties it exactly to its row. A
+      // SubagentStop does not always follow (issue #427), so complete here.
+      let handbackRow = null;
+      if (toolName === "SubagentHandback" && data.agent_id && data.transcript_path) {
+        try {
+          handbackRow = subagentFinish.completeSubagentByClaudeId(
+            dbModule,
+            sessionId,
+            data.transcript_path,
+            data.agent_id
+          );
+        } catch {
+          handbackRow = null; // fail-safe: the meta sweep retries later
+        }
+        if (handbackRow) {
+          broadcast("agent_updated", handbackRow);
+          agentId = handbackRow.id;
+          summary = `Subagent completed: ${handbackRow.name}`;
+        }
+      }
 
       // Attribute to the working subagent when main is waiting (same heuristic as PreToolUse).
-      if (mainAgent && mainAgent.status === "waiting" && toolName !== "Agent") {
+      if (!handbackRow && mainAgent && mainAgent.status === "waiting" && toolName !== "Agent") {
         const deepest = stmts.findDeepestWorkingAgent.get(sessionId, sessionId);
         if (deepest) {
           agentId = deepest.id;
@@ -840,12 +864,48 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       summary = `Subagent completed`;
       const subagents = stmts.listAgentsBySession.all(sessionId);
       let matchingSub = null;
+      // Set when agent_id names a meta file: the meta alone then decides which
+      // row (if any) this stop completes, and none of the heuristics below run
+      // (issue #427). A meta that identifies its row completes that row; a
+      // meta that matches no row (conflicting spawn id, a row that started
+      // after it, or an ambiguous description) completes nothing, rather than
+      // letting a description, type, task or oldest-working guess complete a
+      // different subagent. Sessions without meta files keep the heuristics.
+      let decidedByMeta = false;
+      // Set when this session writes subagent meta files but none can be read
+      // for this agent_id: we cannot tell which row (if any) stopped. Another
+      // running subagent may share its type, description or prompt, so no
+      // heuristic runs; the finished-meta sweep completes the row once its
+      // meta proves it.
+      let unknownAgent = false;
+
+      if (data.agent_id && data.transcript_path) {
+        try {
+          const metaInfo = subagentFinish.readSubagentMeta(
+            data.transcript_path,
+            sessionId,
+            data.agent_id
+          );
+          if (metaInfo) {
+            decidedByMeta = true;
+            const resolved = subagentFinish.resolveSubagentRow(dbModule, sessionId, metaInfo);
+            if (resolved.identified && resolved.row.status === "working") {
+              matchingSub = resolved.row;
+            }
+          } else if (subagentFinish.sessionHasSubagentMetas(data.transcript_path, sessionId)) {
+            unknownAgent = true;
+          }
+        } catch {
+          /* fall through to the heuristics below */
+        }
+      }
 
       // Try to identify which subagent stopped using available data.
       // SubagentStop provides: agent_type (e.g. "Explore", "test-engineer"),
       // agent_id (Claude's internal ID), description, last_assistant_message.
+      const useHeuristics = !decidedByMeta && !unknownAgent;
       const subDesc = data.description || data.agent_type || data.subagent_type || null;
-      if (subDesc) {
+      if (useHeuristics && subDesc) {
         const namePrefix = subDesc.length > 57 ? subDesc.slice(0, 57) : subDesc;
         matchingSub = subagents.find(
           (a) => a.type === "subagent" && a.status === "working" && a.name.startsWith(namePrefix)
@@ -853,14 +913,14 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
       }
 
       // Try matching by agent_type against stored subagent_type
-      if (!matchingSub && data.agent_type) {
+      if (!matchingSub && useHeuristics && data.agent_type) {
         matchingSub = subagents.find(
           (a) =>
             a.type === "subagent" && a.status === "working" && a.subagent_type === data.agent_type
         );
       }
 
-      if (!matchingSub) {
+      if (!matchingSub && useHeuristics) {
         const prompt = data.prompt ? data.prompt.slice(0, 500) : null;
         if (prompt) {
           matchingSub = subagents.find(
@@ -869,8 +929,8 @@ const processEvent = db.transaction((hookType, data, origin = null) => {
         }
       }
 
-      // Fallback: oldest working subagent
-      if (!matchingSub) {
+      // Fallback: oldest working subagent.
+      if (!matchingSub && useHeuristics) {
         matchingSub = subagents.find((a) => a.type === "subagent" && a.status === "working");
       }
 
@@ -1565,6 +1625,32 @@ router.post("/event", (req, res) => {
     });
   }
 
+  // Complete any working subagent whose agent-<id>.meta.json says
+  // "finished": true. SubagentStop is not guaranteed to arrive (issue #427);
+  // these hooks bracket a subagent ending, so check the meta files then. Off
+  // the response path and fail-safe; the watchdog sweep retries.
+  if (
+    data.session_id &&
+    data.transcript_path &&
+    (hook_type === "Stop" ||
+      hook_type === "SubagentStop" ||
+      (hook_type === "PostToolUse" &&
+        (data.tool_name === "Agent" || data.tool_name === "SubagentHandback")))
+  ) {
+    setImmediate(() => {
+      try {
+        const done = subagentFinish.completeFinishedSubagents(
+          dbModule,
+          data.session_id,
+          data.transcript_path
+        );
+        for (const row of done) broadcast("agent_updated", row);
+      } catch {
+        /* non-fatal — retried by the watchdog sweep */
+      }
+    });
+  }
+
   // After SubagentStop, scan the session's subagent JSONL files and ingest any
   // tool calls that aren't yet in the events table. Subagent tool_use blocks
   // never fire hooks on the parent session — this scan is the only path that
@@ -1711,6 +1797,16 @@ function watchdogCheck() {
   return pending;
 }
 async function watchdogTick() {
+  // Heal subagent rows stuck in `working` whose meta file says they finished
+  // but whose SubagentStop never arrived (issue #427), including rows that
+  // were stuck before this fix or whose hooks were lost while we were down.
+  try {
+    for (const row of subagentFinish.sweepFinishedSubagents(dbModule)) {
+      broadcast("agent_updated", row);
+    }
+  } catch {
+    /* non-fatal — retried next tick */
+  }
   try {
     const os = require("os");
     const path = require("path");
