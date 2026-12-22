@@ -1021,6 +1021,9 @@ export const AWAITING_STATUS = "waiting" as const;
  *
  * - `"notification"`  — a permission prompt or explicit input request; the agent
  *    cannot continue until the user responds. The most actionable state.
+ * - `"question"`      — the agent finished its turn by asking the user something
+ *    (a closing question card, or a final line that is a question); the next
+ *    move is the user's answer.
  * - `"stop"`          — the agent finished its turn; the session idles until the
  *    next prompt is submitted.
  * - `"session_start"` — the CLI just started/resumed and sits at an empty
@@ -1028,12 +1031,13 @@ export const AWAITING_STATUS = "waiting" as const;
  * - `"interrupted"`   — the turn was cut short (Esc, or the watchdog recovered
  *    a lost lifecycle event); the agent is waiting for direction.
  */
-export type AwaitingReason = "notification" | "stop" | "session_start" | "interrupted";
+export type AwaitingReason = "notification" | "question" | "stop" | "session_start" | "interrupted";
 
 /** All known {@link AwaitingReason} values, used to validate the raw string the
  *  server sends before the UI trusts it (see {@link normalizeAwaitingReason}). */
 export const AWAITING_REASONS: readonly AwaitingReason[] = [
   "notification",
+  "question",
   "stop",
   "session_start",
   "interrupted",
@@ -2992,6 +2996,12 @@ export const AWAITING_REASON_CONFIG: Record<
   notification: {
     labelKey: "common:awaitingReason.notification.label",
     descKey: "common:awaitingReason.notification.desc",
+    urgent: true,
+  },
+  // Turn ended with a question to the user: their answer is the next move.
+  question: {
+    labelKey: "common:awaitingReason.question.label",
+    descKey: "common:awaitingReason.question.desc",
     urgent: true,
   },
   // Turn finished cleanly; ball is in the user's court but nothing is blocked.

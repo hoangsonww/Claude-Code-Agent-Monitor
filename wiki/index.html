@@ -1058,12 +1058,7 @@
                   <div class="feature-icon ic-emerald">📋</div>
                   <h3 id="feat-kanban">Kanban Board</h3>
                   <p>
-                    Switch between <strong>Agent</strong> and <strong>Session</strong> swim lanes for
-                    working, waiting, completed, error, and abandoned states. Yellow Waiting cards
-                    identify work paused for user input, a permission gate, or the next prompt;
-                    hover status dots and column headers for the exact reason and lifecycle rules.
-                    Cards show the session's own title (up to three lines), model, cumulative cost,
-                    and current tool, while WebSocket updates keep lane counts live.
+                    Switch between <strong>Agent</strong> and <strong>Session</strong> swim lanes for working, needs input, waiting, completed, error, and abandoned states. Orange Needs input cards identify work blocked on you: a permission prompt, an input request, or a turn that ended with a question (detected on a best-effort basis from a closing question card or a final line ending in &quot;?&quot;). Yellow Waiting cards are idle until the next prompt; hover status dots and column headers for the exact reason and lifecycle rules. Cards show the session's own title (up to three lines), model, cumulative cost, and current tool, while WebSocket updates keep lane counts live.
                   </p>
                 </div>
                 <div class="feature-card">
@@ -1576,11 +1571,11 @@
             </div>
             <div class="screenshot-card" id="ss-kanban">
               <img src="../images/board.png" alt="Kanban Board — Agents view" width="100%" loading="lazy" decoding="async" />
-              <div class="screenshot-caption"><span class="caption-icon">📋</span> <span><strong>Kanban Board (agents)</strong> — agents swim-laned by status: Working, Waiting, Completed, Error. Cards show the full session title, model, cost, and current tool call, with status as a colored dot. Yellow column flags agents waiting on user input</span></div>
+              <div class="screenshot-caption"><span class="caption-icon">📋</span> <span><strong>Kanban Board (agents)</strong> — agents swim-laned by status: Working, Needs input, Waiting, Completed, Error. Cards show the full session title, model, cost, and current tool call, with status as a colored dot. The orange Needs input column flags agents blocked on a permission prompt or question; idle agents stay in yellow Waiting</span></div>
             </div>
             <div class="screenshot-card">
               <img src="../images/board-sessions.png" alt="Kanban Board — Sessions view" width="100%" loading="lazy" decoding="async" />
-              <div class="screenshot-caption"><span class="caption-icon">🗂️</span> <span><strong>Kanban Board (sessions)</strong> — sessions swim-laned across 5 columns: Active, Waiting, Completed, Error, Abandoned. Each card shows agent count, duration, model, and cumulative cost</span></div>
+              <div class="screenshot-caption"><span class="caption-icon">🗂️</span> <span><strong>Kanban Board (sessions)</strong> — sessions swim-laned across 6 columns: Active, Needs input, Waiting, Completed, Error, Abandoned. Each card shows agent count, duration, model, and cumulative cost</span></div>
             </div>
             <div class="screenshot-card" id="ss-sessions">
               <img src="../images/sessions.png" alt="Sessions Overview" width="100%" loading="lazy" decoding="async" />
@@ -1740,7 +1735,7 @@
                     Non-error: main agent → <code>waiting</code> — UI shows
                     <span class="status-chip chip-waiting"
                       ><span class="chip-dot"></span>Waiting</span
-                    > until the next user input. <code>stop_reason=error</code>: marks the agent and session
+                    > until the next user input. If the turn ended by asking the user something (best-effort: a closing question card, or a final line ending in <code>?</code>), the reason is <code>question</code> and the Kanban board lists it under Needs input instead. <code>stop_reason=error</code>: marks the agent and session
                     <span class="status-chip chip-error"
                       ><span class="chip-dot"></span>Error</span
                     >. Background subagents keep running.
@@ -7331,7 +7326,7 @@ npm run install-hooks</code></pre>
     <!-- Body-content translations — must load before script.js so the
          i18n engine sees window.__WIKI_CONTENT_I18N. Both are deferred, so they
          run in document order. -->
-    <script src="i18n-content.js?v=128" defer></script>
+    <script src="i18n-content.js?v=130" defer></script>
     <script src="script.js?v=59" defer></script>
     <script>
       (function () {
