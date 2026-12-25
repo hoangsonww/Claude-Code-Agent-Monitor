@@ -61,7 +61,7 @@ jobs:
       - name: Check formatting
         run: npm run format:check
       - name: Check Mermaid diagrams
-        uses: jasonworden/mermaid-lint-action@d4b6c05ef9870ac7666bf537e0d12107731da3a3 # v1.4.0
+        run: npm run lint:mermaid
 
   # ────────────────────────────────────────────────────────────────
   #  🧪 Tests                                                      #

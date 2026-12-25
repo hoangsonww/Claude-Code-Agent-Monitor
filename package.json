@@ -103,6 +103,7 @@
     "verify": "npm run check:headers && npm run format:check && npm run typecheck:client && npm run test:server && npm run test:client",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "lint:mermaid": "mermaid-lint",
     "openapi:yaml": "node scripts/generate-openapi-yaml.js",
     "release:bump": "node scripts/bump-release.js",
     "link-cli": "npm link || node -e \"console.warn('ccam CLI not linked globally (no permission?). Link manually with: npm link')\"",
@@ -141,6 +142,7 @@
     "js-yaml": "4.3.1"
   },
   "devDependencies": {
+    "@mermaid-lint/cli": "^0.86.0",
     "concurrently": "^9.1.2",
     "js-yaml": "4.3.1",
     "prettier": "^3.8.1"
