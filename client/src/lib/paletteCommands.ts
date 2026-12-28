@@ -289,6 +289,7 @@ import {
   ClipboardCopy,
   Clock,
   Cloud,
+  Columns2,
   Columns3,
   Database,
   DollarSign,
@@ -549,7 +550,7 @@ export const PAGE_ACTION_COMMANDS: {
   },
 ];
 
-/** The nine sidebar destinations. */
+/** The nine sidebar destinations plus the Compare page. */
 export const PAGE_COMMANDS: {
   to: string;
   icon: LucideIcon;
@@ -558,6 +559,7 @@ export const PAGE_COMMANDS: {
   { to: "/", icon: LayoutDashboard, navKey: "nav:dashboard" },
   { to: "/kanban", icon: Columns3, navKey: "nav:agentBoard" },
   { to: "/sessions", icon: FolderOpen, navKey: "nav:sessions" },
+  { to: "/compare", icon: Columns2, navKey: "sessions:compare.title" },
   { to: "/activity", icon: Activity, navKey: "nav:activityFeed" },
   { to: "/analytics", icon: BarChart3, navKey: "nav:analytics" },
   { to: "/workflows", icon: Workflow, navKey: "nav:workflows" },

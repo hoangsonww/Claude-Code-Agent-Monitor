@@ -88,5 +88,27 @@
     "transcript": {
       "loadOlder": "↑ 이전 메시지 불러오기"
     }
+  },
+  "compare": {
+    "title": "세션 비교",
+    "action": "비교",
+    "select": "{{name}} 비교 대상으로 선택",
+    "selected": "{{max}}개 중 {{selected}}개 선택됨",
+    "clear": "선택 해제",
+    "remove": "비교에서 {{name}} 제거",
+    "unavailable": "현재 데이터 범위에서 찾을 수 없음",
+    "emptyTitle": "아직 비교할 세션이 없습니다",
+    "emptyDescription": "세션 목록에서 2~{{max}}개의 세션을 선택한 다음 비교를 누르세요.",
+    "models": "모델",
+    "cost": "비용",
+    "duration": "지속 시간",
+    "inputTokens": "입력 토큰",
+    "outputTokens": "출력 토큰",
+    "cacheRead": "캐시 읽기 토큰",
+    "cacheWrite": "캐시 쓰기 토큰",
+    "agents": "Agent",
+    "subagents": "Subagent",
+    "errors": "오류",
+    "toolCalls": "도구 호출"
   }
 }

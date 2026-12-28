@@ -88,5 +88,27 @@
     "transcript": {
       "loadOlder": "↑ Tải các tin nhắn cũ hơn"
     }
+  },
+  "compare": {
+    "title": "So sánh phiên",
+    "action": "So sánh",
+    "select": "Chọn {{name}} để so sánh",
+    "selected": "Đã chọn {{selected}}/{{max}}",
+    "clear": "Bỏ chọn tất cả",
+    "remove": "Xóa {{name}} khỏi phần so sánh",
+    "unavailable": "Không tìm thấy trong phạm vi dữ liệu hiện tại",
+    "emptyTitle": "Chưa có gì để so sánh",
+    "emptyDescription": "Chọn từ 2 đến {{max}} phiên trong danh sách Phiên, rồi chọn So sánh.",
+    "models": "Mô hình",
+    "cost": "Chi phí",
+    "duration": "Thời lượng",
+    "inputTokens": "Token đầu vào",
+    "outputTokens": "Token đầu ra",
+    "cacheRead": "Token đọc bộ nhớ đệm",
+    "cacheWrite": "Token ghi bộ nhớ đệm",
+    "agents": "Agent",
+    "subagents": "Subagent",
+    "errors": "Lỗi",
+    "toolCalls": "Lượt gọi công cụ"
   }
 }

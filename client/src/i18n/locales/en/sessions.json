@@ -88,5 +88,27 @@
       "loadOlder": "↑ Load older messages"
     }
   },
-  "remoteSourceBadgeTitle": "Collected from a remote machine"
+  "remoteSourceBadgeTitle": "Collected from a remote machine",
+  "compare": {
+    "title": "Compare sessions",
+    "action": "Compare",
+    "select": "Select {{name}} for comparison",
+    "selected": "{{selected}} of {{max}} selected",
+    "clear": "Clear selection",
+    "remove": "Remove {{name}} from comparison",
+    "unavailable": "Not found in the current data scope",
+    "emptyTitle": "Nothing to compare yet",
+    "emptyDescription": "Select 2 to {{max}} sessions in the Sessions list, then choose Compare.",
+    "models": "Models",
+    "cost": "Cost",
+    "duration": "Duration",
+    "inputTokens": "Input tokens",
+    "outputTokens": "Output tokens",
+    "cacheRead": "Cache read tokens",
+    "cacheWrite": "Cache write tokens",
+    "agents": "Agents",
+    "subagents": "Subagents",
+    "errors": "Errors",
+    "toolCalls": "Tool calls"
+  }
 }

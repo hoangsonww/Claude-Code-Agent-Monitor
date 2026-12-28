@@ -2,6 +2,7 @@
  * @file Sessions.tsx
  * @description Displays all recorded sessions with searchable multi-project,
  * status, provider, text, and custom sort filters plus server-side pagination.
+ * Selecting two or more rows opens them side by side on the Compare page.
  * Rows can show an accessible task-progress donut beside status and the local
  * transient Codex startup row before its durable session id exists.
  * @author Son Nguyen <hoangson091104@gmail.com>
@@ -240,6 +241,7 @@ import { useEffect, useRef, useState, useCallback, useSyncExternalStore } from "
 import { Link, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import {
+  Columns2,
   FolderOpen,
   Search,
   ChevronRight,
@@ -265,6 +267,7 @@ import { useUrlTab } from "../hooks/usePageShortcuts";
 import { usePaletteAction } from "../components/PaletteActionProvider";
 import { PaletteHint } from "../components/PaletteHint";
 import { formatDateTime, formatDuration, truncate, fmtCost } from "../lib/format";
+import { MAX_COMPARED_SESSIONS, comparePath } from "../lib/sessionCompare";
 import {
   effectiveSessionStatus,
   isSessionAwaitingInput,
@@ -359,6 +362,14 @@ export function Sessions() {
   // Set of session IDs that are currently being driven by an in-flight Run
   // handle on /run. Lets us badge those rows with a "Run" link.
   const [dashboardRunIds, setDashboardRunIds] = useState<Set<string>>(new Set());
+  // Ids picked for comparison, in pick order (the first is the baseline). Kept
+  // across pages and filters so sessions from different lists can be compared.
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const toggleCompare = (id: string) => {
+    setCompareIds((prev) =>
+      prev.includes(id) ? prev.filter((other) => other !== id) : [...prev, id]
+    );
+  };
 
   // Keyed off SESSION_FILTERS so the buttons, the `1`…`6` shortcuts, and the
   // `?status=` values can never fall out of order with one another.
@@ -731,6 +742,25 @@ export function Sessions() {
         </div>
       </div>
 
+      {compareIds.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface-2/40 px-4 py-2">
+          <span className="text-xs text-gray-400" aria-live="polite">
+            {t("compare.selected", { selected: compareIds.length, max: MAX_COMPARED_SESSIONS })}
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate(comparePath(compareIds))}
+            disabled={compareIds.length < 2}
+            className="btn-primary disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Columns2 className="w-4 h-4" /> {t("compare.action")}
+          </button>
+          <button type="button" onClick={() => setCompareIds([])} className="btn-ghost">
+            {t("compare.clear")}
+          </button>
+        </div>
+      )}
+
       {!loading && filtered.length === 0 ? (
         <EmptyState
           icon={FolderOpen}
@@ -744,9 +774,12 @@ export function Sessions() {
       ) : (
         <>
           <div className="card overflow-x-auto">
-            <table className="w-full min-w-[800px]">
+            <table className="w-full min-w-[840px]">
               <thead>
                 <tr className="border-b border-border text-left">
+                  <th className="w-10">
+                    <span className="sr-only">{t("compare.action")}</span>
+                  </th>
                   <th className="px-5 py-3 text-[11px] font-semibold text-gray-500 uppercase tracking-wider">
                     {t("tableSession")}
                   </th>
@@ -776,8 +809,18 @@ export function Sessions() {
                   ? Array.from({ length: 8 }).map((_, i) => (
                       <TableRowSkeleton
                         key={`sk-${i}`}
-                        columns={8}
-                        widths={["w-40", "w-20", "w-28", "w-20", "w-10", "w-16", "w-44", "w-4"]}
+                        columns={9}
+                        widths={[
+                          "w-4",
+                          "w-40",
+                          "w-20",
+                          "w-28",
+                          "w-20",
+                          "w-10",
+                          "w-16",
+                          "w-44",
+                          "w-4",
+                        ]}
                       />
                     ))
                   : null}
@@ -793,6 +836,23 @@ export function Sessions() {
                       isTransientProcessSession(session) ? "cursor-default" : "cursor-pointer"
                     }`}
                   >
+                    <td className="py-4 pl-5" onClick={(e) => e.stopPropagation()}>
+                      {!isTransientProcessSession(session) && (
+                        <input
+                          type="checkbox"
+                          checked={compareIds.includes(session.id)}
+                          disabled={
+                            compareIds.length >= MAX_COMPARED_SESSIONS &&
+                            !compareIds.includes(session.id)
+                          }
+                          onChange={() => toggleCompare(session.id)}
+                          aria-label={t("compare.select", {
+                            name: session.name || `${t("defaultName")}${session.id.slice(0, 8)}`,
+                          })}
+                          className="h-4 w-4 cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-40"
+                        />
+                      )}
+                    </td>
                     <td className="px-5 py-4">
                       <div className="flex items-center gap-2">
                         <div className="min-w-0 flex-1">

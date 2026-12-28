@@ -1986,6 +1986,7 @@ graph LR
     K["/kanban"] --> KANBAN["KanbanBoard<br/>agents/sessions toggle"]
     S["/sessions"] --> SESS["Sessions<br/>server-paginated table"]
     D["/sessions/:id"] --> DETAIL["SessionDetail<br/>agents + timeline + cost"]
+    CMP["/compare"] --> COMPARE["Compare<br/>2-4 sessions side by side"]
     A["/activity"] --> ACT["ActivityFeed<br/>streaming event log"]
     AN["/analytics"] --> ANALYTICS["Analytics<br/>tokens + heatmap + trends"]
     WF["/workflows"] --> WORKFLOWS["Workflows<br/>D3 visualizations + drill-in"]
