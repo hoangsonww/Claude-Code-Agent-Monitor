@@ -397,15 +397,15 @@ describe("CommandPalette", () => {
     renderPalette();
     pressHotkey();
     // With no query and nothing in the MRU list the palette shows the nine
-    // sidebar routes: the rest of the catalog is one keystroke away, and dumping
+    // sidebar routes plus Compare: the rest of the catalog is one keystroke away, and dumping
     // ~150 rows into an empty launcher would bury them.
-    expect(screen.getAllByRole("option")).toHaveLength(9);
+    expect(screen.getAllByRole("option")).toHaveLength(10);
     expect(screen.getByText("Analytics")).toBeInTheDocument();
   });
 
   it("offers the current page's own actions before anything is typed", () => {
     // Opening the launcher on a page should immediately surface what that page
-    // can do, not just the nine routes.
+    // can do, not just the page routes.
     render(
       <MemoryRouter initialEntries={["/"]}>
         <PaletteActionProvider>

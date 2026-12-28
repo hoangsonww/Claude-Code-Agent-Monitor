@@ -88,5 +88,28 @@
       "loadOlder": "↑ Cargar mensajes anteriores"
     }
   },
-  "remoteSourceBadgeTitle": "Recopilado desde una máquina remota"
+  "remoteSourceBadgeTitle": "Recopilado desde una máquina remota",
+  "compare": {
+    "title": "Comparar sesiones",
+    "action": "Comparar",
+    "select": "Seleccionar {{name}} para comparar",
+    "selected": "{{selected}} de {{max}} seleccionadas",
+    "clear": "Borrar selección",
+    "remove": "Quitar {{name}} de la comparación",
+    "unavailable": "No se encontró en el ámbito de datos actual",
+    "emptyTitle": "Todavía no hay nada que comparar",
+    "emptyDescription": "Selecciona de 2 a {{max}} sesiones en la lista de Sesiones y elige Comparar.",
+    "models": "Modelos",
+    "cost": "Costo",
+    "unpriced": "Parte del uso no tiene precio",
+    "duration": "Duración",
+    "inputTokens": "Tokens de entrada",
+    "outputTokens": "Tokens de salida",
+    "cacheRead": "Tokens de lectura de caché",
+    "cacheWrite": "Tokens de escritura de caché",
+    "agents": "Agentes",
+    "subagents": "Subagentes",
+    "errors": "Errores",
+    "toolCalls": "Llamadas a herramientas"
+  }
 }

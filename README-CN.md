@@ -1980,6 +1980,7 @@ graph LR
     K["/kanban"] --> KANBAN["KanbanBoard<br/>Agent / 会话 切换"]
     S["/sessions"] --> SESS["Sessions<br/>可筛选表格"]
     D["/sessions/:id"] --> DETAIL["SessionDetail<br/>Agent + 时间线 + 成本"]
+    CMP["/compare"] --> COMPARE["Compare<br/>并排对比 2-4 个会话"]
     A["/activity"] --> ACT["ActivityFeed<br/>流式事件日志"]
     AN["/analytics"] --> ANALYTICS["Analytics<br/>Token + 热力图 + 趋势"]
     WF["/workflows"] --> WORKFLOWS["Workflows<br/>D3 可视化 + 下钻"]

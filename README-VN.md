@@ -1966,6 +1966,7 @@ graph LR
     K["/kanban"] --> KANBAN["KanbanBoard<br/>chuyển Agent / Phiên"]
     S["/sessions"] --> SESS["Sessions<br/>filterable table"]
     D["/sessions/:id"] --> DETAIL["SessionDetail<br/>agents + timeline + cost"]
+    CMP["/compare"] --> COMPARE["Compare<br/>so sánh 2-4 phiên cạnh nhau"]
     A["/activity"] --> ACT["ActivityFeed<br/>streaming event log"]
     AN["/analytics"] --> ANALYTICS["Analytics<br/>tokens + heatmap + trends"]
     WF["/workflows"] --> WORKFLOWS["Workflows<br/>D3 visualizations + drill-in"]

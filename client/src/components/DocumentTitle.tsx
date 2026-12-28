@@ -173,7 +173,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
  * Maps the current pathname to a localized browser tab title.
  */
 export function DocumentTitle() {
-  const { t } = useTranslation("nav");
+  const { t } = useTranslation(["nav", "sessions"]);
   const location = useLocation();
 
   let title = t("dashboard");
@@ -184,6 +184,8 @@ export function DocumentTitle() {
     title = `${t("sessions")} · ${sessionId.slice(0, 8)}`;
   } else if (path.startsWith("/sessions")) {
     title = t("sessions");
+  } else if (path.startsWith("/compare")) {
+    title = t("sessions:compare.title");
   } else if (path.startsWith("/kanban")) {
     title = t("agentBoard");
   } else if (path.startsWith("/activity")) {
