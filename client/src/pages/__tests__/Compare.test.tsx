@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { comparePath, parseCompareIds } from "../../lib/sessionCompare";
 import { Compare } from "../Compare";
 import { Sessions } from "../Sessions";
@@ -87,6 +87,7 @@ function renderAt(url: string) {
         <Route path="/sessions" element={<Sessions />} />
       </Routes>
       <LocationProbe />
+      <Link to="/compare?ids=a,c">Another comparison</Link>
     </MemoryRouter>
   );
 }
@@ -189,6 +190,17 @@ describe("Compare", () => {
     expect(screen.queryByText("Session b")).not.toBeInTheDocument();
     expect(screen.getByText("Session a")).toBeInTheDocument();
     expect(screen.getByText("Session c")).toBeInTheDocument();
+  });
+
+  it("never shows columns of the previous URL while the next comparison loads", async () => {
+    renderAt("/compare?ids=a,b");
+    await screen.findByText("Session b");
+    getSession.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("link", { name: "Another comparison" }));
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/compare?ids=a,c");
+    expect(screen.queryByText("Session b")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("removes a session from the URL", async () => {

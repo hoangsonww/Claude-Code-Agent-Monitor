@@ -130,7 +130,7 @@ export function Compare() {
   const [searchParams, setSearchParams] = useSearchParams();
   const ids = useMemo(() => parseCompareIds(searchParams.get("ids")), [searchParams]);
   const [scope] = useDataScope();
-  const [columns, setColumns] = useState<Column[]>([]);
+  const [loadedColumns, setLoadedColumns] = useState<Column[]>([]);
   const [loading, setLoading] = useState(true);
   // Only the latest request may commit: ids and scope can change mid-flight.
   const requestRef = useRef(0);
@@ -140,7 +140,7 @@ export function Compare() {
     setLoading(true);
     const loaded = await Promise.all(ids.map(loadColumn));
     if (request !== requestRef.current) return;
-    setColumns(loaded);
+    setLoadedColumns(loaded);
     setLoading(false);
     // `scope` is a dep so a data-scope change re-fetches; the api layer injects it.
   }, [ids, scope]);
@@ -153,14 +153,14 @@ export function Compare() {
   }, [load]);
 
   const removeSession = (id: string) => {
-    // Drop the column now; the reload for the new URL replaces the rest when it settles.
-    setColumns((current) => current.filter((column) => column.id !== id));
     setSearchParams(
       { ids: formatCompareIds(ids.filter((other) => other !== id)) },
       { replace: true }
     );
   };
 
+  // Show only what the URL asks for: loaded columns can still belong to the previous ids.
+  const columns = ids.flatMap((id) => loadedColumns.find((column) => column.id === id) ?? []);
   const [first, second] = columns;
   const baseline = columns.length === 2 && first?.data && second?.data ? first.data : null;
 
@@ -210,7 +210,7 @@ export function Compare() {
           title={t("compare.emptyTitle")}
           description={t("compare.emptyDescription", { max: MAX_COMPARED_SESSIONS })}
         />
-      ) : loading && columns.length === 0 ? (
+      ) : columns.length < ids.length ? (
         <div className="card p-5 space-y-4" aria-busy="true">
           {METRICS.map((metric) => (
             <Skeleton key={metric.key} className="h-5 w-full" />
