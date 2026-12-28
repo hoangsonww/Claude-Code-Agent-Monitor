@@ -8,6 +8,15 @@
 /** Most sessions compared at once; keeps the columns readable and the request fan-out small. */
 export const MAX_COMPARED_SESSIONS = 4;
 
+/** Decode one id; text that is not valid percent-encoding is already a plain id. */
+function decodeId(id: string): string {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
 /**
  * Read the compared ids from the `ids` query parameter.
  *
@@ -15,8 +24,19 @@ export const MAX_COMPARED_SESSIONS = 4;
  * @returns Distinct, non-empty ids in URL order, capped at {@link MAX_COMPARED_SESSIONS}.
  */
 export function parseCompareIds(value: string | null): string[] {
-  const ids = (value ?? "").split(",").map((id) => id.trim());
+  const ids = (value ?? "").split(",").map((id) => decodeId(id.trim()));
   return [...new Set(ids.filter(Boolean))].slice(0, MAX_COMPARED_SESSIONS);
+}
+
+/**
+ * Build the `ids` query value. Session ids are arbitrary strings, so each one is encoded before
+ * joining: a comma inside an id must not read as a separator.
+ *
+ * @param ids - Session ids in column order.
+ * @returns Value that {@link parseCompareIds} reads back to the same ids.
+ */
+export function formatCompareIds(ids: string[]): string {
+  return ids.map(encodeURIComponent).join(",");
 }
 
 /**
@@ -26,5 +46,5 @@ export function parseCompareIds(value: string | null): string[] {
  * @returns Router path including the `ids` query.
  */
 export function comparePath(ids: string[]): string {
-  return `/compare?${new URLSearchParams({ ids: ids.join(",") }).toString()}`;
+  return `/compare?${new URLSearchParams({ ids: formatCompareIds(ids) }).toString()}`;
 }

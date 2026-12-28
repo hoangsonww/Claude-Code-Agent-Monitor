@@ -18,7 +18,7 @@ import { EmptyState } from "../components/EmptyState";
 import { Skeleton } from "../components/Skeleton";
 import { SessionStatusBadge } from "../components/StatusBadge";
 import { fmt, fmtCost, formatDateTime, formatModelName, formatMs } from "../lib/format";
-import { MAX_COMPARED_SESSIONS, parseCompareIds } from "../lib/sessionCompare";
+import { MAX_COMPARED_SESSIONS, formatCompareIds, parseCompareIds } from "../lib/sessionCompare";
 import { effectiveSessionStatus, sessionAwaitingReason } from "../lib/types";
 import type { CostResult, Session, SessionStats } from "../lib/types";
 
@@ -43,6 +43,8 @@ interface MetricRow {
   key: string;
   value: (data: ComparedSession) => number | null;
   format: (value: number) => string;
+  /** True when the value is only a lower bound; it is then labelled and never compared. */
+  incomplete?: (data: ComparedSession) => boolean;
 }
 
 /** Elapsed time of a session; a session that is still open counts up to now. */
@@ -59,7 +61,13 @@ function sessionModels({ session, cost }: ComparedSession): string[] {
 }
 
 const METRICS: MetricRow[] = [
-  { key: "cost", value: ({ cost }) => cost?.total_cost ?? null, format: fmtCost },
+  {
+    key: "cost",
+    value: ({ cost }) => cost?.total_cost ?? null,
+    format: fmtCost,
+    // Usage without a pricing rule counts as $0, which would read as a saving.
+    incomplete: ({ cost }) => (cost?.unpriced_models?.length ?? 0) > 0,
+  },
   { key: "duration", value: sessionDurationMs, format: formatMs },
   { key: "inputTokens", value: ({ stats }) => stats.tokens.input_tokens, format: fmt },
   { key: "outputTokens", value: ({ stats }) => stats.tokens.output_tokens, format: fmt },
@@ -145,7 +153,12 @@ export function Compare() {
   }, [load]);
 
   const removeSession = (id: string) => {
-    setSearchParams({ ids: ids.filter((other) => other !== id).join(",") }, { replace: true });
+    // Drop the column now; the reload for the new URL replaces the rest when it settles.
+    setColumns((current) => current.filter((column) => column.id !== id));
+    setSearchParams(
+      { ids: formatCompareIds(ids.filter((other) => other !== id)) },
+      { replace: true }
+    );
   };
 
   const [first, second] = columns;
@@ -283,7 +296,8 @@ export function Compare() {
                 ))}
               </tr>
               {METRICS.map((metric) => {
-                const from = baseline ? metric.value(baseline) : null;
+                const from =
+                  baseline && !metric.incomplete?.(baseline) ? metric.value(baseline) : null;
                 return (
                   <tr key={metric.key}>
                     <th scope="row" className={rowHeader}>
@@ -291,11 +305,20 @@ export function Compare() {
                     </th>
                     {columns.map(({ id, data }, index) => {
                       const value = data ? metric.value(data) : null;
+                      const incomplete = data !== null && metric.incomplete?.(data);
                       return (
                         <td key={id} className={`${cell} font-mono`}>
                           {value === null ? "-" : metric.format(value)}
-                          {index === 1 && from !== null && value !== null && (
-                            <Delta from={from} to={value} format={metric.format} />
+                          {incomplete ? (
+                            <span className="ml-2 font-sans text-xs text-amber-400">
+                              {t("compare.unpriced")}
+                            </span>
+                          ) : (
+                            index === 1 &&
+                            from !== null &&
+                            value !== null && (
+                              <Delta from={from} to={value} format={metric.format} />
+                            )
                           )}
                         </td>
                       );

@@ -101,6 +101,7 @@
     "emptyDescription": "在会话列表中选择 2 到 {{max}} 个会话，然后点击“对比”。",
     "models": "模型",
     "cost": "费用",
+    "unpriced": "部分用量没有定价",
     "duration": "持续时间",
     "inputTokens": "输入 Token",
     "outputTokens": "输出 Token",

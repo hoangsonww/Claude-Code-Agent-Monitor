@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { parseCompareIds } from "../../lib/sessionCompare";
+import { comparePath, parseCompareIds } from "../../lib/sessionCompare";
 import { Compare } from "../Compare";
 import { Sessions } from "../Sessions";
 
@@ -157,6 +157,40 @@ describe("Compare", () => {
     expect(await rowCells("Output tokens")).toEqual(["200", "300+100 (+50%)"]);
   });
 
+  it("marks a cost with unpriced usage as incomplete instead of showing a saving", async () => {
+    sessionCost.mockImplementation(async (id: string) => ({
+      total_cost: id === "a" ? 1 : 0,
+      breakdown: [],
+      daily_costs: [],
+      unpriced_models:
+        id === "a"
+          ? []
+          : [
+              {
+                model: "new-model",
+                input_tokens: 100,
+                output_tokens: 300,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+              },
+            ],
+    }));
+    renderAt("/compare?ids=a,b");
+
+    expect(await rowCells("Cost")).toEqual(["$1.00", "$0.00Some usage has no price"]);
+  });
+
+  it("hides a removed session before the remaining ones have reloaded", async () => {
+    renderAt("/compare?ids=a,b,c");
+    const remove = await screen.findByRole("button", { name: "Remove Session b from comparison" });
+    getSession.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(remove);
+
+    expect(screen.queryByText("Session b")).not.toBeInTheDocument();
+    expect(screen.getByText("Session a")).toBeInTheDocument();
+    expect(screen.getByText("Session c")).toBeInTheDocument();
+  });
+
   it("removes a session from the URL", async () => {
     renderAt("/compare?ids=a,b,c");
     fireEvent.click(
@@ -188,5 +222,15 @@ describe("parseCompareIds", () => {
   it("drops blanks and duplicates and caps the set at four", () => {
     expect(parseCompareIds(null)).toEqual([]);
     expect(parseCompareIds("a,,b, a ,c,d,e")).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("reads back the ids of a link, including ids that contain separators", () => {
+    const ids = ["a,b", "c&d/e", "100%", " f "];
+    const query = comparePath(ids).split("?")[1];
+    expect(parseCompareIds(new URLSearchParams(query).get("ids"))).toEqual(ids);
+  });
+
+  it("keeps an id that is not valid percent-encoding", () => {
+    expect(parseCompareIds("100%,b")).toEqual(["100%", "b"]);
   });
 });

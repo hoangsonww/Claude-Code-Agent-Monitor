@@ -101,6 +101,7 @@
     "emptyDescription": "Select 2 to {{max}} sessions in the Sessions list, then choose Compare.",
     "models": "Models",
     "cost": "Cost",
+    "unpriced": "Some usage has no price",
     "duration": "Duration",
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",

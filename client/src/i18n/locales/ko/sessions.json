@@ -101,6 +101,7 @@
     "emptyDescription": "세션 목록에서 2~{{max}}개의 세션을 선택한 다음 비교를 누르세요.",
     "models": "모델",
     "cost": "비용",
+    "unpriced": "일부 사용량에 가격이 없음",
     "duration": "지속 시간",
     "inputTokens": "입력 토큰",
     "outputTokens": "출력 토큰",

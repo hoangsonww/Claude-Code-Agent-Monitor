@@ -101,6 +101,7 @@
     "emptyDescription": "Chọn từ 2 đến {{max}} phiên trong danh sách Phiên, rồi chọn So sánh.",
     "models": "Mô hình",
     "cost": "Chi phí",
+    "unpriced": "Một phần mức sử dụng chưa có giá",
     "duration": "Thời lượng",
     "inputTokens": "Token đầu vào",
     "outputTokens": "Token đầu ra",
