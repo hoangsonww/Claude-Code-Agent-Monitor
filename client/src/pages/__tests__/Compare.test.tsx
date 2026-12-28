@@ -181,6 +181,29 @@ describe("Compare", () => {
     expect(await rowCells("Cost")).toEqual(["$1.00", "$0.00Some usage has no price"]);
   });
 
+  it("shows no change against a baseline with unpriced usage", async () => {
+    sessionCost.mockImplementation(async (id: string) => ({
+      total_cost: id === "a" ? 0 : 1.18,
+      breakdown: [],
+      daily_costs: [],
+      unpriced_models:
+        id === "a"
+          ? [
+              {
+                model: "new-model",
+                input_tokens: 100,
+                output_tokens: 200,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+              },
+            ]
+          : [],
+    }));
+    renderAt("/compare?ids=a,b");
+
+    expect(await rowCells("Cost")).toEqual(["$0.00Some usage has no price", "$1.18"]);
+  });
+
   it("hides a removed session before the remaining ones have reloaded", async () => {
     renderAt("/compare?ids=a,b,c");
     const remove = await screen.findByRole("button", { name: "Remove Session b from comparison" });
