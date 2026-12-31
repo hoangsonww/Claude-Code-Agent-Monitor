@@ -1,7 +1,7 @@
 # CI / CD Pipeline for Claude Code Agent Monitor
 #
 # This workflow runs on every push and pull request, executing the following stages:
-# 1. Format Check: Ensures code adheres to formatting standards.
+# 1. Format Check: Ensures code adheres to formatting standards, and that every Mermaid diagram in the Markdown docs parses.
 # 2. Tests: Runs server and client tests to validate functionality, plus the transcript snapshot storage tests on
 #    Linux, macOS and Windows (Node 22 + 24) because their filesystem behavior differs per OS.
 # 3. Build: Builds the client application and uploads the artifact.
@@ -60,6 +60,8 @@ jobs:
         run: npm ci
       - name: Check formatting
         run: npm run format:check
+      - name: Check Mermaid diagrams
+        run: npm run lint:mermaid
 
   # ────────────────────────────────────────────────────────────────
   #  🧪 Tests                                                      #

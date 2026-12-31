@@ -167,8 +167,8 @@ graph TB
         PN["ccam-runner"]
         PX["ccam-integrations"]
         PL["ccam-platform"]
-        PR["ccam-reports"]
-        PM --> PA & PP & PD & PI & PC & PG & PS & PW & PQ & PF & PN & PX & PL & PR
+        PRP["ccam-reports"]
+        PM --> PA & PP & PD & PI & PC & PG & PS & PW & PQ & PF & PN & PX & PL & PRP
     end
 
     subgraph "Hook Layer"
@@ -246,7 +246,7 @@ sequenceDiagram
 
     API->>TX: BEGIN TRANSACTION
     TX->>TX: ensureSession(session_id)
-    Note over TX: Creates session + main agent<br/>if first contact. Also persists<br/>data.transcript_path onto the session row<br/>(SQL-guarded, so subsequent events no-op).<br/>Syncs sessions.name from the transcript title<br/>(custom-title &gt; ai-title &gt; first user prompt).
+    Note over TX: Creates session + main agent<br/>if first contact. Also persists<br/>data.transcript_path onto the session row<br/>(SQL-guarded, so subsequent events no-op).<br/>Syncs sessions.name from the transcript title<br/>(custom-title #gt; ai-title #gt; first user prompt).
 
     TX->>TX: Process by hook_type
     Note over TX: Dispatches by hook_type. Maintains the agent and<br/>session state machines plus the awaiting_input_since flag.<br/>SubagentStop also triggers a JSONL scan that emits per_tool<br/>events under each subagent. See the hook table below for<br/>the full per_event behaviour.
@@ -1244,7 +1244,7 @@ flowchart TD
     PARSE -->|Success| URL{CCAM_DASHBOARD_URL set?}
     PARSE -->|Failure| WRAP["Wrap raw input as<br/>#123;raw: ...#125;"]
     WRAP --> URL
-    URL -->|Yes| RESOLVE_URL[Use validated HTTP\(S\) URL]
+    URL -->|Yes| RESOLVE_URL["Use validated HTTP(S) URL"]
     URL -->|No| RESOLVE
     RESOLVE["resolveHookIngestPorts()<br/>via server/lib/server-info.js"] --> POST_LOCAL["POST to 127.0.0.1:{port}/api/hooks/event<br/>(one per unique dataDir, parallel)"]
     RESOLVE_URL --> POST_REMOTE[POST to configured /api/hooks/event]
