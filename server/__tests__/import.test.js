@@ -597,54 +597,60 @@ describe("extraction size cap", () => {
     }
   });
 
-  it("POST /upload answers 413 when a tar.gz extracts past MAX_EXTRACT_BYTES", async () => {
-    const express = require("express");
-    const tar = require("tar");
-    const modules = ["../lib/archive", "../routes/import"].map((m) => require.resolve(m));
-    const prev = process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES;
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccam-tar-limit-"));
-    fs.writeFileSync(path.join(tmp, "small.jsonl"), '{"ok":true}\n');
-    fs.writeFileSync(path.join(tmp, "large.jsonl"), Buffer.alloc(2048, 0));
-    fs.writeFileSync(path.join(tmp, "after.jsonl"), '{"ok":true}\n');
-    const tarPath = path.join(tmp, "history.tar.gz");
-    await tar.c({ file: tarPath, cwd: tmp, gzip: true }, [
-      "small.jsonl",
-      "large.jsonl",
-      "after.jsonl",
-    ]);
+  for (const { name, truncate } of [
+    { name: "a tar.gz extracts past MAX_EXTRACT_BYTES", truncate: false },
+    { name: "tar fails on the rest of an archive past MAX_EXTRACT_BYTES", truncate: true },
+  ]) {
+    it(`POST /upload answers 413 when ${name}`, async () => {
+      const express = require("express");
+      const tar = require("tar");
+      const modules = ["../lib/archive", "../routes/import"].map((m) => require.resolve(m));
+      const prev = process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES;
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ccam-tar-limit-"));
+      fs.writeFileSync(path.join(tmp, "small.jsonl"), '{"ok":true}\n');
+      fs.writeFileSync(path.join(tmp, "large.jsonl"), Buffer.alloc(2048, 0));
+      fs.writeFileSync(path.join(tmp, "after.jsonl"), '{"ok":true}\n');
+      const tarPath = path.join(tmp, "history.tar.gz");
+      await tar.c({ file: tarPath, cwd: tmp, gzip: true }, [
+        "small.jsonl",
+        "large.jsonl",
+        "after.jsonl",
+      ]);
+      if (truncate) fs.truncateSync(tarPath, fs.statSync(tarPath).size - 16);
 
-    let limitedServer;
-    try {
-      // Mount a second copy of the router that picks up the lowered limit.
-      process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES = "1024";
-      for (const id of modules) delete require.cache[id];
-      const app = express();
-      app.use("/api/import", require("../routes/import"));
-      limitedServer = http.createServer(app);
-      await new Promise((resolve) => limitedServer.listen(0, "127.0.0.1", resolve));
+      let limitedServer;
+      try {
+        // Mount a second copy of the router that picks up the lowered limit.
+        process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES = "1024";
+        for (const id of modules) delete require.cache[id];
+        const app = express();
+        app.use("/api/import", require("../routes/import"));
+        limitedServer = http.createServer(app);
+        await new Promise((resolve) => limitedServer.listen(0, "127.0.0.1", resolve));
 
-      const form = new FormData();
-      form.append("files", new Blob([fs.readFileSync(tarPath)]), "history.tar.gz");
-      const res = await globalThis.fetch(
-        `http://127.0.0.1:${limitedServer.address().port}/api/import/upload`,
-        { method: "POST", body: form, signal: AbortSignal.timeout(10_000) }
-      );
-      const body = await res.json();
-      assert.equal(res.status, 413);
-      assert.equal(body.error.code, "EXTRACTION_LIMIT_EXCEEDED");
-      assert.equal(body.offending_file, "history.tar.gz");
-    } finally {
-      if (limitedServer) {
-        limitedServer.closeAllConnections();
-        limitedServer.close();
+        const form = new FormData();
+        form.append("files", new Blob([fs.readFileSync(tarPath)]), "history.tar.gz");
+        const res = await globalThis.fetch(
+          `http://127.0.0.1:${limitedServer.address().port}/api/import/upload`,
+          { method: "POST", body: form, signal: AbortSignal.timeout(10_000) }
+        );
+        const body = await res.json();
+        assert.equal(res.status, 413);
+        assert.equal(body.error.code, "EXTRACTION_LIMIT_EXCEEDED");
+        assert.equal(body.offending_file, "history.tar.gz");
+      } finally {
+        if (limitedServer) {
+          limitedServer.closeAllConnections();
+          limitedServer.close();
+        }
+        fs.rmSync(tmp, { recursive: true, force: true });
+        if (prev === undefined) delete process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES;
+        else process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES = prev;
+        for (const id of modules) delete require.cache[id];
+        for (const id of modules) require(id);
       }
-      fs.rmSync(tmp, { recursive: true, force: true });
-      if (prev === undefined) delete process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES;
-      else process.env.CCAM_IMPORT_MAX_EXTRACT_BYTES = prev;
-      for (const id of modules) delete require.cache[id];
-      for (const id of modules) require(id);
-    }
-  });
+    });
+  }
 });
 
 describe("orphan subagent inference", () => {

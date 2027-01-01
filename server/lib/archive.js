@@ -146,7 +146,7 @@ async function extractTar(tarPath, destDir) {
   let writtenBytes = 0;
   let limitError = null;
 
-  await tar.x({
+  const extraction = tar.x({
     file: tarPath,
     cwd: destDir,
     strict: false,
@@ -176,6 +176,13 @@ async function extractTar(tarPath, destDir) {
       return true;
     },
   });
+  try {
+    await extraction;
+  } catch (err) {
+    // Past the limit tar only reads the rest, and its errors there (a truncated
+    // archive, its own compression-ratio cap) must not replace the 413.
+    if (!limitError) throw err;
+  }
 
   if (limitError) throw limitError;
   return { extracted, skipped };
