@@ -144,13 +144,15 @@ async function extractTar(tarPath, destDir) {
   let extracted = 0;
   let skipped = 0;
   let writtenBytes = 0;
+  let limitError = null;
 
-  await tar.x({
+  const extraction = tar.x({
     file: tarPath,
     cwd: destDir,
     strict: false,
     preservePaths: false,
     filter: (entryPath, entry) => {
+      if (limitError) return false;
       if (entry.type && entry.type !== "File" && entry.type !== "Directory") {
         skipped++;
         return false;
@@ -163,16 +165,26 @@ async function extractTar(tarPath, destDir) {
       if (entry.type === "File") {
         writtenBytes += entry.size || 0;
         if (writtenBytes > MAX_EXTRACT_BYTES) {
-          // Surfacing the limit as a throw aborts tar.x; callers will see
-          // ExtractionLimitError in the catch path.
-          throw new ExtractionLimitError(MAX_EXTRACT_BYTES);
+          // tar calls this filter from a stream callback, where a throw is an
+          // uncaught exception rather than a rejection of tar.x. Extract
+          // nothing more, and throw once the earlier entries are written.
+          limitError = new ExtractionLimitError(MAX_EXTRACT_BYTES);
+          return false;
         }
         extracted++;
       }
       return true;
     },
   });
+  try {
+    await extraction;
+  } catch (err) {
+    // Past the limit tar only reads the rest, and its errors there (a truncated
+    // archive, its own compression-ratio cap) must not replace the 413.
+    if (!limitError) throw err;
+  }
 
+  if (limitError) throw limitError;
   return { extracted, skipped };
 }
 
